@@ -1209,6 +1209,8 @@ test('equalizer: off at first; the panel switches it on, sets presets and bands;
     assert.equal(await panel.isHidden(), true);
 
     // Restart: the setting is back, but nothing goes through Web Audio until something plays.
+    // (The queue is saved 400 ms after it changes; on a fast run that can still be pending.)
+    await page.waitForTimeout(600); // let the queue reach the database
     await reloadApp(app);
     assert.deepEqual(await eqState(page), { enabled: true, gains: MORE_BASS, routed: false, context: null });
     assert.equal(await eqButton.getAttribute('title'), 'Equalizer (on)');
