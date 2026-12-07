@@ -115,10 +115,10 @@ export class LibrarySql {
    * @param {string} sql
    * @returns {Promise<QueryResult>}
    */
-  async run(sql) {
+  async run(sql, { readOnly = false } = {}) {
     const db = await this._database();
     const started = performance.now();
-    const result = db.run(sql);
+    const result = db.run(sql, { readOnly });
     const ms = performance.now() - started;
     return { ...result, ms, ...readResult(this.library.current, result) };
   }
@@ -133,7 +133,10 @@ export class LibrarySql {
    * @returns {Promise<{ tracks: Track[], missing: number, truncated: boolean }>}
    */
   async playlistSongs(sql) {
-    const result = await this.run(sql);
+    // Only reading: the query runs again on every open and play, on the same
+    // tables, so one that made a view or deleted rows would answer differently
+    // (or fail) the next time, and change what other queries see.
+    const result = await this.run(sql, { readOnly: true });
     if (result.kind !== 'songs') {
       const returns = result.columns.length ? `returns the columns ${result.columns.join(', ')}` : 'returns no columns';
       throw new QueryError(`A smart playlist's query must return a path column; this one ${returns}.`);

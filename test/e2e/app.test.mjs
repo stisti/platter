@@ -1121,15 +1121,22 @@ test('smart playlists: made from a query, they follow the library, keep their qu
     assert.deepEqual(await queueTitles(page), ['Blue in Green', 'Freddie Freeloader', 'So What']);
     await bar(page).getByRole('button', { name: 'Pause' }).click();
 
-    // Edit query: the Query page edits it; a query that is not songs is refused.
+    // Edit query: the Query page edits it; a query that is not songs, or that
+    // writes, is refused. The page's own unsaved SQL comes back afterwards.
+    await page.locator('.nav-link', { hasText: 'Query' }).click();
+    const editor = page.getByRole('textbox', { name: 'SQL query' });
+    await editor.fill('SELECT 42 AS my_draft');
+    await page.locator('#side-playlists .nav-link', { hasText: 'Jazz' }).click();
     await page.locator('.hero').getByRole('button', { name: 'Edit query' }).click();
     await page.waitForSelector('.query-editing');
-    const editor = page.getByRole('textbox', { name: 'SQL query' });
     assert.equal(await editor.inputValue(), jazz);
     await expectTexts(page, '.query-results .track-title', ['Blue in Green', 'Freddie Freeloader', 'So What']);
     await editor.fill('SELECT count(*) FROM tracks');
     await page.getByRole('button', { name: 'Update playlist' }).click();
     await expectToast(page, /“Jazz” was not changed\. A smart playlist's query must return a path column; this one returns the columns count\(\*\)\./);
+    await editor.fill('CREATE TEMP VIEW mine AS SELECT path FROM tracks; SELECT path FROM mine');
+    await page.getByRole('button', { name: 'Update playlist' }).click();
+    await expectToast(page, /“Jazz” was not changed\. This query may only read the tables\. Make views and other changes in setup SQL\./);
     await editor.fill(jazz.replace('ORDER BY title', 'ORDER BY title DESC'));
     await page.getByRole('button', { name: 'Update playlist' }).click();
     await page.waitForFunction(() => location.hash.startsWith('#/playlist/'));
@@ -1137,6 +1144,7 @@ test('smart playlists: made from a query, they follow the library, keep their qu
     await page.goto(`${app.url}#/query`);
     await page.waitForSelector('.query-page');
     assert.equal(await page.locator('.query-editing').count(), 0, 'done editing');
+    assert.equal(await editor.inputValue(), 'SELECT 42 AS my_draft', 'the unsaved SQL from before is back');
     assert.deepEqual(await page.evaluate(() => window.platter.sql.saved.map((q) => q.sql)), [jazz], 'the saved query is its own');
 
     // After a restart, with the drive unplugged: the songs show, but do not play.
@@ -1152,6 +1160,28 @@ test('smart playlists: made from a query, they follow the library, keep their qu
   });
 });
 
+test('smart playlists: redrawn while scrolled down, the page stays where it was', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    const id = await page.evaluate(async () => (await window.platter.playlists.createSmart('Everything', 'SELECT path FROM songs ORDER BY title')).id);
+    await page.goto(`${app.url}#/playlist/${id}`);
+    await expectCount(page, '.smart-songs .track', SAMPLE_TRACKS);
+    const scrolled = await page.evaluate(() => {
+      const view = document.getElementById('view');
+      view.scrollTop = view.scrollHeight;
+      document.querySelector('.smart-songs').dataset.old = 'yes';
+      return view.scrollTop;
+    });
+    assert.ok(scrolled > 100, `the page scrolls (to ${scrolled})`);
+
+    // Any change to the playlists redraws the open playlist page.
+    await page.evaluate(() => window.platter.playlists.create('Another'));
+    await page.waitForSelector('.smart-songs:not([data-old]) .track');
+    await expectCount(page, '.smart-songs .track', SAMPLE_TRACKS);
+    assert.equal(await page.evaluate(() => document.getElementById('view').scrollTop), scrolled);
+  }, { viewport: { width: 1280, height: 600 } });
+});
+
 test('smart playlists: a query that no longer works shows its error, and playing it says why', { skip }, async () => {
   await withApp(async (app) => {
     const { page } = app;
@@ -1161,7 +1191,20 @@ test('smart playlists: a query that no longer works shows its error, and playing
     await expectTexts(page, '.query-error', ['no such table: my_view']);
     assert.equal(await page.locator('.hero p').textContent(), 'The query did not give a list of songs.');
     await page.locator('.hero').getByRole('button', { name: 'Play', exact: true }).click();
-    await expectToast(page, /There is nothing to play here/);
+    await expectToast(page, /“Broken” has no songs to play\. no such table: my_view/);
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.locator('.hero').getByRole('button', { name: 'More options' }).click();
+    await page.locator('.menu-item', { hasText: 'Add to queue' }).click();
+    await expectToast(page, /“Broken” has no songs to play\. no such table: my_view/);
+
+    // Edit query, then Stop editing: the Query page's own SQL is back.
+    await page.locator('.hero').getByRole('button', { name: 'Edit query' }).click();
+    await page.waitForSelector('.query-editing');
+    const editor = page.getByRole('textbox', { name: 'SQL query' });
+    assert.equal(await editor.inputValue(), 'SELECT path FROM my_view');
+    await page.getByRole('button', { name: 'Stop editing the playlist' }).click();
+    await expectCount(page, '.query-editing', 0);
+    assert.match(await editor.inputValue(), /^-- Ctrl\+Enter runs the query/);
 
     await page.goto(`${app.url}#/playlists`);
     await page.locator('.card', { hasText: 'Broken' }).hover();

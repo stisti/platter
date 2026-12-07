@@ -202,11 +202,25 @@ test('a smart playlist whose query is not a list of songs is an error, but no ma
     (err) => err instanceof QueryError && err.message === "A smart playlist's query must return a path column; this one returns the columns album_key, title.",
   );
   await assert.rejects(
-    sql.playlistSongs('CREATE TEMP TABLE t (x)'),
+    sql.playlistSongs('-- nothing but a comment'),
     (err) => err instanceof QueryError && /must return a path column; this one returns no columns\.$/.test(err.message),
   );
   await assert.rejects(sql.playlistSongs('SELECT path FROM nowhere'), (err) => err instanceof QueryError && err.message === 'no such table: nowhere');
   assert.deepEqual((await sql.playlistSongs("SELECT path FROM tracks WHERE title = 'no such song'")).tracks, []);
+});
+
+test("a smart playlist's query may only read, so it answers the same every time and changes nothing", async () => {
+  const { sql } = librarySql();
+  const readOnly = (err) => err instanceof QueryError && err.message === 'This query may only read the tables. Make views and other changes in setup SQL.';
+  const makesView = 'CREATE TEMP VIEW mine AS SELECT path FROM tracks; SELECT path FROM mine';
+  await assert.rejects(sql.playlistSongs(makesView), readOnly);
+  await assert.rejects(sql.playlistSongs(makesView), readOnly, 'the same answer the second time');
+  await assert.rejects(sql.playlistSongs('DELETE FROM tracks; SELECT path FROM tracks'), readOnly);
+  assert.equal(await value(sql, 'SELECT count(*) FROM tracks'), SQL_LIBRARY_SONGS, 'nothing was deleted');
+  const reads = "WITH mine AS (SELECT path, title FROM tracks) SELECT path FROM mine WHERE title = 'Titles'";
+  assert.equal((await sql.playlistSongs(reads)).tracks[0].title, 'Titles');
+  await sql.run(makesView);
+  assert.equal(await value(sql, "SELECT count(*) FROM temp.sqlite_schema WHERE name = 'mine'"), 1, 'the Query page may still write');
 });
 
 test("a smart playlist can use other playlists' songs, but has none of its own in the tables", async () => {

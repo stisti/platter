@@ -121,6 +121,18 @@ const app = {
     await this.player.playQueue(list, start);
   },
 
+  /**
+   * Plays what `getTracks` gives: a list, or a promise of one (a smart
+   * playlist's query); null is nothing to play, and the user has been told why.
+   * Chrome only asks about the folder straight after a click, and a query can
+   * take a while (SQLite may still have to start), so that comes first.
+   */
+  async playFrom(getTracks, options) {
+    if (this.source.state === 'needs-permission') await this.source.requestAccess();
+    const tracks = await getTracks();
+    if (tracks) await this.play(tracks, null, options);
+  },
+
   async togglePlay(forcePlay = false) {
     const { player } = this;
     const playing = player.state === 'playing' || player.state === 'loading';
@@ -195,6 +207,7 @@ const app = {
    * suggestion) and opens it.
    */
   async createSmartPlaylist(sql, name = '') {
+    if (!(await this.smartQueryOk(sql, 'No smart playlist was made.'))) return null;
     const chosen = await promptDialog({ title: 'New smart playlist', label: 'Playlist name', value: name, okLabel: 'Create' });
     if (!chosen) return null;
     const playlist = await this.playlists.createSmart(chosen, sql);
@@ -202,13 +215,43 @@ const app = {
     return playlist;
   },
 
-  /** Opens a smart playlist's query in the Query page, to change it there. */
+  /**
+   * Whether `sql` can be a smart playlist's query (it reads, and gives a list
+   * of songs). If not, the user is told why, after `outcome`.
+   */
+  async smartQueryOk(sql, outcome) {
+    try {
+      await this.sql.playlistSongs(sql);
+      return true;
+    } catch (err) {
+      const why = err instanceof QueryError ? err.message : `SQLite could not be started: ${err?.message ?? err}`;
+      toast(`${outcome} ${why}`, { kind: 'error', duration: 8000 });
+      return false;
+    }
+  },
+
+  /**
+   * Opens a smart playlist's query in the Query page, to change it there. What
+   * the page held before comes back when the editing ends (endSmartEdit).
+   */
   editSmartPlaylist(playlist) {
+    if (!isSmart(this.playlists.get(this.prefs.queryPlaylist))) {
+      const { querySql, queryRan, queryView } = this.prefs;
+      this.setPref('queryBeforeEdit', { querySql, queryRan, queryView });
+    }
     this.setPref('querySql', playlist.sql);
     this.setPref('queryRan', playlist.sql);
     this.setPref('queryView', null);
     this.setPref('queryPlaylist', playlist.id);
     this.navigate('#/query');
+  },
+
+  /** Ends editing a smart playlist's query: the Query page gets its own text back. */
+  endSmartEdit() {
+    const before = this.prefs.queryBeforeEdit;
+    if (before) for (const key of ['querySql', 'queryRan', 'queryView']) this.setPref(key, before[key] ?? null);
+    this.setPref('queryBeforeEdit', null);
+    this.setPref('queryPlaylist', null);
   },
 
   /**
@@ -253,8 +296,8 @@ const app = {
       if (tracks) fn(tracks);
     };
     openMenu(anchor, [
-      { label: 'Play', icon: 'play', onClick: withTracks((tracks) => this.play(tracks, null, { shuffle: false })) },
-      { label: 'Shuffle', icon: 'shuffle', onClick: withTracks((tracks) => this.play(tracks, null, { shuffle: true })) },
+      { label: 'Play', icon: 'play', onClick: () => this.playFrom(getTracks, { shuffle: false }) },
+      { label: 'Shuffle', icon: 'shuffle', onClick: () => this.playFrom(getTracks, { shuffle: true }) },
       'separator',
       { label: 'Play next', icon: 'playNext', onClick: withTracks((tracks) => this.playNext(tracks)) },
       { label: 'Add to queue', icon: 'queue', onClick: withTracks((tracks) => this.addToQueue(tracks)) },

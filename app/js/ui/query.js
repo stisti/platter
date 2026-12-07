@@ -157,22 +157,17 @@ export function queryView(app) {
 
   // ---- a smart playlist whose query is being edited here
   const editing = app.playlists.get(prefs.queryPlaylist);
+  // Either way the page gets back the SQL it had before "Edit query".
   const stopEditing = () => {
-    app.setPref('queryPlaylist', null);
+    app.endSmartEdit();
     app.rerender({ keepScroll: true });
   };
   const updatePlaylist = async () => {
     const text = editor.value;
-    // Only a query that gives a list of songs: the playlist must not break.
-    try {
-      await app.sql.playlistSongs(text);
-    } catch (err) {
-      const why = err instanceof QueryError ? err.message : `SQLite could not be started: ${err?.message ?? err}`;
-      toast(`“${editing.name}” was not changed. ${why}`, { kind: 'error', duration: 8000 });
-      return;
-    }
+    // Only a query that reads and gives a list of songs: the playlist must not break.
+    if (!(await app.smartQueryOk(text, `“${editing.name}” was not changed.`))) return;
     await app.playlists.setSql(editing.id, text);
-    app.setPref('queryPlaylist', null);
+    app.endSmartEdit();
     toast(`Updated “${editing.name}”`);
     app.navigate(`#/playlist/${encodeURIComponent(editing.id)}`);
   };

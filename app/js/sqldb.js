@@ -92,14 +92,17 @@ export class LibraryDatabase {
    * Runs the owner's SQL. Several statements are allowed (all of them run);
    * the result is that of the first statement that has result columns.
    * Collects at most `maxRows` rows, so a runaway join cannot freeze the page.
-   * Throws QueryError with SQLite's message.
+   * Throws QueryError with SQLite's message. With `readOnly`, any statement
+   * that would change the database (temporary views and tables included) is
+   * refused, so running the same SQL again always gives the same answer.
    * @returns {{ columns: string[], rows: any[][], truncated: boolean }}
    */
-  run(sql, { maxRows = MAX_ROWS } = {}) {
+  run(sql, { maxRows = MAX_ROWS, readOnly = false } = {}) {
     if (!this.db) throw new Error('LibraryDatabase.run() before fill()');
     const columns = [];
     const rows = [];
     let truncated = false;
+    if (readOnly) this.db.exec('PRAGMA query_only = 1');
     try {
       this.db.exec({
         sql,
@@ -114,7 +117,12 @@ export class LibraryDatabase {
         },
       });
     } catch (err) {
+      if (readOnly && /^SQLITE_READONLY\b/.test(String(err?.message))) {
+        throw new QueryError('This query may only read the tables. Make views and other changes in setup SQL.');
+      }
       throw new QueryError(cleanMessage(err));
+    } finally {
+      if (readOnly) this.db.exec('PRAGMA query_only = 0');
     }
     return { columns, rows, truncated };
   }

@@ -147,7 +147,9 @@ after the scan that finds it, even if it was copied to the drive while Platter
 was closed. Its songs can't be dragged into another order or removed one by
 one; **Edit query** on the playlist opens its query here, and **Update
 playlist** puts the changed query back (only a query that gives a list of songs
-is accepted). If the query stops working (say, setup SQL no longer makes a view
+is accepted), and the Query page gets back what it held before. A smart
+playlist's query may only read: views of your own belong in setup SQL, and
+`WITH` works for anything just for that query. If the query stops working (say, setup SQL no longer makes a view
 it uses), the playlist page shows the error. *Add to playlist…* in its menu
 copies its songs, as they are now, into an ordinary playlist. A saved query
 stays saved when it becomes a smart playlist; the two are separate.

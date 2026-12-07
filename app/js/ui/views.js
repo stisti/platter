@@ -7,9 +7,9 @@
 
 import { searchLibrary, compareText, keyOf } from '../library.js';
 import { isSmart } from '../playlists.js';
-import { QueryError } from '../sqldb.js';
+import { QueryError, MAX_ROWS } from '../sqldb.js';
 import {
-  h, icon, iconButton, formatTime, formatLength, plural, hueOf, openMenu, promptDialog, confirmDialog,
+  h, icon, iconButton, formatTime, formatLength, plural, hueOf, openMenu, promptDialog, confirmDialog, toast,
 } from './dom.js';
 
 // -------------------------------------------------------------- cover art
@@ -85,19 +85,11 @@ export function pageHeader(title, subtitle, ...actions) {
 
 export function playButtons(app, getTracks) {
   return [
-    h('button', { class: 'btn btn-primary', type: 'button', onClick: () => playFrom(app, getTracks, { shuffle: false }) }, icon('play', 18), 'Play'),
-    h('button', { class: 'btn', type: 'button', onClick: () => playFrom(app, getTracks, { shuffle: true }) }, icon('shuffle', 18), 'Shuffle'),
+    h('button', { class: 'btn btn-primary', type: 'button', onClick: () => app.playFrom(getTracks, { shuffle: false }) }, icon('play', 18), 'Play'),
+    h('button', { class: 'btn', type: 'button', onClick: () => app.playFrom(getTracks, { shuffle: true }) }, icon('shuffle', 18), 'Shuffle'),
   ];
 }
 
-/**
- * Plays what `getTracks` gives: a list, or a promise of one (a smart
- * playlist's query). Null is nothing to play, and the user has been told why.
- */
-async function playFrom(app, getTracks, options) {
-  const tracks = await getTracks();
-  if (tracks) app.play(tracks, null, options);
-}
 
 export function emptyState(iconName, title, text, ...actions) {
   return h(
@@ -127,7 +119,7 @@ function card(app, { href, art, title, detail, getTracks, menuLabel }) {
       'div',
       { class: 'card-art' },
       art,
-      iconButton('play', `Play ${title}`, () => playFrom(app, getTracks, { shuffle: false }), { size: 22, cls: 'card-play' }),
+      iconButton('play', `Play ${title}`, () => app.playFrom(getTracks, { shuffle: false }), { size: 22, cls: 'card-play' }),
     ),
     h('div', { class: 'card-title ellipsis', title }, title),
     h('div', { class: 'card-detail ellipsis muted' }, detail),
@@ -651,21 +643,50 @@ export function playlistView(app, id) {
  */
 function smartPlaylistView(app, playlist) {
   const songs = app.sql.playlistSongs(playlist.sql);
-  // The page shows why there is nothing to play; Play then says so too.
-  const getTracks = () => songs.then((s) => s.tracks, () => []);
+  const why = (err) => (err instanceof QueryError ? err.message : `SQLite could not be started: ${err?.message ?? err}`);
+  // Null: nothing to do. The page shows why; a menu or button says so too.
+  const getTracks = () =>
+    songs.then(
+      (s) => s.tracks,
+      (err) => {
+        toast(`“${playlist.name}” has no songs to play. ${why(err)}`, { kind: 'error', duration: 8000 });
+        return null;
+      },
+    );
+  const withTracks = (fn) => async () => {
+    const tracks = await getTracks();
+    if (tracks) fn(tracks);
+  };
 
   let art = coverArt(app, null, { seed: playlist.id, placeholder: 'smart' });
   const facts = h('p', { class: 'muted' }, '\u00a0');
-  const body = h('div', { class: 'smart-songs', 'aria-live': 'polite' });
+  const body = h('div', { class: 'smart-songs', 'aria-live': 'polite', dataset: { playlist: playlist.id } });
+  // Redrawn (a song length learned, a playlist changed), the page keeps the
+  // height of the list it had until the query answers, so the place the user
+  // had scrolled to is still there for render() to put them back at.
+  const previous = document.querySelector('.smart-songs');
+  if (previous?.dataset.playlist === playlist.id) body.style.minHeight = `${previous.offsetHeight}px`;
+  let disposed = false;
   const slow = setTimeout(() => body.replaceChildren(h('p', { class: 'muted query-status' }, 'Starting SQLite…')), 150);
+  app.onViewDispose(() => {
+    disposed = true;
+    clearTimeout(slow);
+  });
   songs.then(
-    ({ tracks, missing }) => {
+    ({ tracks, missing, truncated }) => {
       clearTimeout(slow);
+      if (disposed) return;
+      body.style.minHeight = '';
       const cover = coverArt(app, tracks[0]?._albumKey, { seed: playlist.id, placeholder: 'smart' });
       art.replaceWith(cover);
       art = cover;
       const duration = tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
-      facts.textContent = [plural(tracks.length, 'song'), duration ? formatLength(duration) : null, missing ? `${missing.toLocaleString()} not in the library` : null].filter(Boolean).join(' · ');
+      facts.textContent = [
+        plural(tracks.length, 'song'),
+        duration ? formatLength(duration) : null,
+        missing ? `${missing.toLocaleString()} not in the library` : null,
+        truncated ? `the query stopped at ${MAX_ROWS.toLocaleString()} rows` : null,
+      ].filter(Boolean).join(' · ');
       const row = (i) => trackRow(app, tracks[i], { list: tracks, index: i, showAlbum: true });
       body.replaceChildren(
         !tracks.length
@@ -677,9 +698,10 @@ function smartPlaylistView(app, playlist) {
     },
     (err) => {
       clearTimeout(slow);
+      if (disposed) return;
+      body.style.minHeight = '';
       facts.textContent = 'The query did not give a list of songs.';
-      const message = err instanceof QueryError ? err.message : `SQLite could not be started: ${err?.message ?? err}`;
-      body.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, message));
+      body.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, why(err)));
     },
   );
 
@@ -703,10 +725,10 @@ function smartPlaylistView(app, playlist) {
           h('button', { class: 'btn', type: 'button', title: playlist.sql, onClick: () => app.editSmartPlaylist(playlist) }, icon('code', 18), 'Edit query'),
           iconButton('more', 'More options', (event) =>
             openMenu(event.currentTarget, [
-              { label: 'Play next', icon: 'playNext', onClick: async () => app.playNext(await getTracks()) },
-              { label: 'Add to queue', icon: 'queue', onClick: async () => app.addToQueue(await getTracks()) },
+              { label: 'Play next', icon: 'playNext', onClick: withTracks((tracks) => app.playNext(tracks)) },
+              { label: 'Add to queue', icon: 'queue', onClick: withTracks((tracks) => app.addToQueue(tracks)) },
               // To a playlist of chosen songs: a copy of the songs as they are now.
-              { label: 'Add to playlist…', icon: 'playlistAdd', onClick: async () => app.addToPlaylist(await getTracks()) },
+              { label: 'Add to playlist…', icon: 'playlistAdd', onClick: withTracks((tracks) => app.addToPlaylist(tracks)) },
               'separator',
               ...playlistItems(app, playlist),
             ]),
