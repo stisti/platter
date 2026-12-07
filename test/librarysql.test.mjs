@@ -7,7 +7,7 @@ import { LibrarySql } from '../app/js/librarysql.js';
 import { QueryError } from '../app/js/sqldb.js';
 import { buildLibrary } from '../app/js/library.js';
 import { nodeSqlite } from './helpers/sqlite.mjs';
-import { sqlLibraryRecords, SQL_LIBRARY_SONGS } from './helpers/sqllibrary.mjs';
+import { sqlLibraryRecords, track, SQL_LIBRARY_SONGS } from './helpers/sqllibrary.mjs';
 
 let sqlite3;
 before(async () => {
@@ -176,4 +176,62 @@ test('SQLite that fails to start fails that query; the next one tries again', as
   assert.deepEqual(sql.schema(), []);
   assert.equal(await value(sql, 'SELECT count(*) FROM tracks'), SQL_LIBRARY_SONGS);
   assert.equal(attempts, 2);
+});
+
+test("a smart playlist's songs are its query's songs, in its order, and follow the library", async () => {
+  const { sql, library, changed } = librarySql();
+  const springsteen = "SELECT path FROM songs WHERE artist_key = 'bruce springsteen' ORDER BY released DESC, track_no";
+  const songs = await sql.playlistSongs(springsteen);
+  assert.deepEqual(songs.tracks.map((t) => t.title), ['Devils & Dust', 'Dancing in the Dark', 'Born in the U.S.A.', 'Cover Me', 'Thunder Road', 'Tenth Avenue Freeze-Out']);
+  assert.ok(songs.tracks.every((t) => t === library.current.tracks.get(t.path)), "the library's own tracks");
+  assert.deepEqual([songs.missing, songs.truncated], [0, false]);
+
+  // A new matching song (a rescan) is in the next answer.
+  library.current = buildLibrary([
+    ...sqlLibraryRecords(),
+    track('Bruce Springsteen/Nebraska/01.flac', { ARTIST: 'Bruce Springsteen', ALBUM: 'Nebraska', DATE: 2010, TITLE: 'Nebraska', TRACKNUMBER: 1 }),
+  ]);
+  changed(library);
+  assert.equal((await sql.playlistSongs(springsteen)).tracks[0].title, 'Nebraska');
+});
+
+test('a smart playlist whose query is not a list of songs is an error, but no matching songs is an empty list', async () => {
+  const { sql } = librarySql();
+  await assert.rejects(
+    sql.playlistSongs('SELECT album_key, title FROM albums'),
+    (err) => err instanceof QueryError && err.message === "A smart playlist's query must return a path column; this one returns the columns album_key, title.",
+  );
+  await assert.rejects(
+    sql.playlistSongs('-- nothing but a comment'),
+    (err) => err instanceof QueryError && /must return a path column; this one returns no columns\.$/.test(err.message),
+  );
+  await assert.rejects(sql.playlistSongs('SELECT path FROM nowhere'), (err) => err instanceof QueryError && err.message === 'no such table: nowhere');
+  assert.deepEqual((await sql.playlistSongs("SELECT path FROM tracks WHERE title = 'no such song'")).tracks, []);
+});
+
+test("a smart playlist's query may only read, so it answers the same every time and changes nothing", async () => {
+  const { sql } = librarySql();
+  const readOnly = (err) => err instanceof QueryError && err.message === 'This query may only read the tables. Make views and other changes in setup SQL.';
+  const makesView = 'CREATE TEMP VIEW mine AS SELECT path FROM tracks; SELECT path FROM mine';
+  await assert.rejects(sql.playlistSongs(makesView), readOnly);
+  await assert.rejects(sql.playlistSongs(makesView), readOnly, 'the same answer the second time');
+  await assert.rejects(sql.playlistSongs('DELETE FROM tracks; SELECT path FROM tracks'), readOnly);
+  assert.equal(await value(sql, 'SELECT count(*) FROM tracks'), SQL_LIBRARY_SONGS, 'nothing was deleted');
+  const reads = "WITH mine AS (SELECT path, title FROM tracks) SELECT path FROM mine WHERE title = 'Titles'";
+  assert.equal((await sql.playlistSongs(reads)).tracks[0].title, 'Titles');
+  await sql.run(makesView);
+  assert.equal(await value(sql, "SELECT count(*) FROM temp.sqlite_schema WHERE name = 'mine'"), 1, 'the Query page may still write');
+});
+
+test("a smart playlist can use other playlists' songs, but has none of its own in the tables", async () => {
+  const { sql, playlists, changed } = librarySql();
+  const query = "SELECT path FROM playlist_tracks JOIN playlists p ON p.id = playlist_id WHERE p.name = 'Mix' ORDER BY position";
+  playlists.list = [
+    { id: 'p1', name: 'Mix', tracks: ['Vangelis/Chariots of Fire/01.flac', THUNDER_ROAD] },
+    { id: 's1', name: 'Mix again', tracks: [], sql: query },
+  ];
+  changed(playlists);
+  assert.deepEqual((await sql.playlistSongs(query)).tracks.map((t) => t.title), ['Titles', 'Thunder Road']);
+  assert.equal(await value(sql, "SELECT count(*) FROM playlist_tracks WHERE playlist_id = 's1'"), 0);
+  assert.equal(await value(sql, "SELECT sql FROM playlists WHERE id = 's1'"), query);
 });

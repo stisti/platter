@@ -56,6 +56,7 @@ is never uploaded: the page only reads the folder you choose, inside Chrome.
 - The **equalizer** button next to it opens the equalizer (see below).
 - **Playlists**: the **+** in the sidebar, or *Add to playlist…* on any song,
   album, artist or genre. Reorder by dragging, or with *Move up / Move down*.
+  A **smart playlist** is made from a query instead (see Queries below).
 - The Chromebook's media keys and the system media controls work.
 - Platter remembers the queue and position, so next time **Play** resumes
   where you stopped.
@@ -130,7 +131,7 @@ again.
 How a result is shown depends on its columns:
 
 - a **`path`** column: a list of **songs**, with *Play*, *Shuffle*, *Save as
-  playlist* and the usual song menus;
+  playlist*, *Save as smart playlist* and the usual song menus;
 - an **`album_key`** column (and no `path`): **albums**, as on the Albums page;
 - anything else: a **table** (the first 1,000 rows of it).
 
@@ -138,6 +139,20 @@ How a result is shown depends on its columns:
 the table. The page runs its query again whenever it is opened, so the result
 follows the library through rescans. Queries work with the drive unplugged
 (playing the result still needs the drive).
+
+**Smart playlists.** *Save as smart playlist* keeps the query, not the songs:
+the playlist's songs are whatever the query returns each time it is opened or
+played, in the query's `ORDER BY` order. A new song that matches turns up in it
+after the scan that finds it, even if it was copied to the drive while Platter
+was closed. Its songs can't be dragged into another order or removed one by
+one; **Edit query** on the playlist opens its query here, and **Update
+playlist** puts the changed query back (only a query that gives a list of songs
+is accepted), and the Query page gets back what it held before. A smart
+playlist's query may only read: views of your own belong in setup SQL, and
+`WITH` works for anything just for that query. If the query stops working (say, setup SQL no longer makes a view
+it uses), the playlist page shows the error. *Add to playlist…* in its menu
+copies its songs, as they are now, into an ordinary playlist. A saved query
+stays saved when it becomes a smart playlist; the two are separate.
 
 The database is SQLite, rebuilt in memory from what the app shows: album
 artists as resolved, discs merged, duplicate copies left out. Nothing written
@@ -151,7 +166,8 @@ to it is kept, and nothing in it changes the music or the library.
 | `genres` | genre | `genre_key`, `name` |
 | `track_genres`, `album_genres` | genre of a song / album | `path` or `album_key`, `genre`, `genre_key` |
 | `genre_family` | genre in a family | `genre_key`, `family` |
-| `playlists`, `playlist_tracks` | playlist / entry | `id`, `name`; `playlist_id`, `position`, `path` |
+| `playlists` | playlist | `id`, `name`, `sql` (a smart playlist's query; null for others) |
+| `playlist_tracks` | song in a playlist (not smart ones) | `playlist_id`, `position`, `path` |
 
 Views: **`songs`** is `tracks` joined with its album (adds `album`,
 `album_artist`, `album_artist_key`, and `released`: the original year when

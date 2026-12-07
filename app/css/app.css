@@ -511,6 +511,10 @@ a.pb-title[href]:hover, a.pb-artist[href]:hover { text-decoration: underline; }
 .link-btn:hover { color: var(--accent); text-decoration: underline; }
 .query-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 12px; font-size: 13px; color: var(--text); }
 .query-chip .chip-delete { width: 22px; height: 22px; }
+.query-editing {
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; border-radius: var(--radius);
+  background: var(--active); font-size: 13px;
+}
 .query-setup { font-size: 13px; }
 .query-setup > summary { cursor: pointer; color: var(--muted); padding: 2px 0; width: max-content; }
 .query-setup[open] { display: flex; flex-direction: column; gap: 8px; }

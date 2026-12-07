@@ -107,12 +107,24 @@ test('playlists keep their order, and entries for files no longer in the library
   const rows = libraryRows(buildLibrary(sqlLibraryRecords()), {
     playlists: [{ id: 'p1', name: 'Drive', tracks: ['a-ha/Hunting High and Low/01.flac', 'gone.flac', 'Bruce Springsteen/Born to Run/01.flac'] }],
   });
-  assert.deepEqual(objects(rows, 'playlists'), [{ id: 'p1', name: 'Drive' }]);
+  assert.deepEqual(objects(rows, 'playlists'), [{ id: 'p1', name: 'Drive', sql: null }]);
   assert.deepEqual(objects(rows, 'playlist_tracks').map((p) => [p.position, p.path]), [
     [0, 'a-ha/Hunting High and Low/01.flac'],
     [1, 'gone.flac'],
     [2, 'Bruce Springsteen/Born to Run/01.flac'],
   ]);
+});
+
+test('a smart playlist is listed with its query, and has no entries of its own', () => {
+  const query = "SELECT path FROM tracks WHERE artist_key = 'a-ha'";
+  const rows = libraryRows(buildLibrary(sqlLibraryRecords()), {
+    playlists: [
+      { id: 'p1', name: 'Drive', tracks: ['gone.flac'] },
+      { id: 's1', name: 'All a-ha', tracks: [], sql: query },
+    ],
+  });
+  assert.deepEqual(objects(rows, 'playlists'), [{ id: 'p1', name: 'Drive', sql: null }, { id: 's1', name: 'All a-ha', sql: query }]);
+  assert.deepEqual(objects(rows, 'playlist_tracks').map((p) => p.playlist_id), ['p1']);
 });
 
 test('an empty library has empty tables', () => {

@@ -6,8 +6,14 @@
 // written, the unsaved setup SQL and the last query run (in the preferences),
 // and runs that query again whenever the page is drawn, so the result follows
 // the library through rescans.
+//
+// A list of songs can be saved as a smart playlist: the query itself is kept,
+// and the playlist's songs are whatever it returns. "Edit query" on such a
+// playlist brings its query here (prefs.queryPlaylist says which playlist),
+// and "Update playlist" puts the edited query back.
 
 import { QueryError } from '../sqldb.js';
+import { isSmart } from '../playlists.js';
 import { h, icon, iconButton, plural, formatLength, promptDialog, confirmDialog, toast } from './dom.js';
 import { pageHeader, emptyState, albumGrid, trackRow, virtualList } from './views.js';
 
@@ -149,6 +155,33 @@ export function queryView(app) {
       )
     : null;
 
+  // ---- a smart playlist whose query is being edited here
+  const editing = app.playlists.get(prefs.queryPlaylist);
+  // Either way the page gets back the SQL it had before "Edit query".
+  const stopEditing = () => {
+    app.endSmartEdit();
+    app.rerender({ keepScroll: true });
+  };
+  const updatePlaylist = async () => {
+    const text = editor.value;
+    // Only a query that reads and gives a list of songs: the playlist must not break.
+    if (!(await app.smartQueryOk(text, `“${editing.name}” was not changed.`))) return;
+    await app.playlists.setSql(editing.id, text);
+    app.endSmartEdit();
+    toast(`Updated “${editing.name}”`);
+    app.navigate(`#/playlist/${encodeURIComponent(editing.id)}`);
+  };
+  const editingBar = isSmart(editing)
+    ? h(
+        'div',
+        { class: 'query-editing' },
+        icon('smart', 18),
+        h('span', { class: 'grow' }, 'Editing the query of the smart playlist ', h('strong', null, `“${editing.name}”`)),
+        h('button', { class: 'btn btn-small btn-primary', type: 'button', onClick: updatePlaylist }, 'Update playlist'),
+        iconButton('close', 'Stop editing the playlist', stopEditing, { size: 16 }),
+      )
+    : null;
+
   // ---- setup SQL, run after every refill of the tables
   // An unsaved change is a draft, kept across redraws and reloads until it is
   // saved or discarded. Text that matches the saved setup SQL is no draft.
@@ -233,7 +266,7 @@ export function queryView(app) {
       results.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, message));
       return;
     }
-    results.replaceChildren(...resultView(app, result, () => showResults()).filter(Boolean));
+    results.replaceChildren(...resultView(app, result, ran, () => showResults()).filter(Boolean));
   }
 
   function fillSchema() {
@@ -269,6 +302,7 @@ export function queryView(app) {
       h(
         'div',
         { class: 'query-main' },
+        editingBar,
         editor,
         h(
           'div',
@@ -288,8 +322,11 @@ export function queryView(app) {
   );
 }
 
-/** @param {import('../librarysql.js').QueryResult} result */
-function resultView(app, result, redraw) {
+/**
+ * @param {import('../librarysql.js').QueryResult} result
+ * @param {string} sql  the query that gave it
+ */
+function resultView(app, result, sql, redraw) {
   const { columns, rows, truncated, ms, kind } = result;
   if (kind === 'none') return [h('p', { class: 'muted query-status' }, `Done in ${ms.toFixed(0)} ms. The last statement returned no rows to show.`)];
 
@@ -328,7 +365,7 @@ function resultView(app, result, redraw) {
         ? virtualList(app, { count: tracks.length, rowHeight: 52, renderRow: (i) => trackRow(app, tracks[i], { list: tracks, index: i, showAlbum: true }) })
         : h('div', { class: 'tracks' }, tracks.map((t, i) => trackRow(app, t, { list: tracks, index: i, showAlbum: true })));
     return [
-      resultBar(facts, toggle, collectionActions(app, () => tracks, { save: true })),
+      resultBar(facts, toggle, collectionActions(app, () => tracks, { save: true, smartSql: sql })),
       stopped,
       tracks.length ? list : h('p', { class: 'muted' }, 'No songs.'),
     ];
@@ -375,13 +412,16 @@ function resultBar(facts, toggle, actions) {
   return h('div', { class: 'query-result-bar' }, h('div', { class: 'grow muted', role: 'status' }, facts), toggle, actions);
 }
 
-function collectionActions(app, getTracks, { save }) {
+function collectionActions(app, getTracks, { save, smartSql = null }) {
+  // A smart playlist made from a saved query is offered that query's name.
+  const savedName = () => app.sql.saved.find((q) => q.sql === smartSql)?.name ?? '';
   return h(
     'div',
     { class: 'page-actions' },
     h('button', { class: 'btn btn-primary', type: 'button', onClick: () => app.play(getTracks(), null, { shuffle: false }) }, icon('play', 18), 'Play'),
     h('button', { class: 'btn', type: 'button', onClick: () => app.play(getTracks(), null, { shuffle: true }) }, icon('shuffle', 18), 'Shuffle'),
     save ? h('button', { class: 'btn', type: 'button', onClick: () => app.createPlaylist(getTracks()) }, icon('playlistAdd', 18), 'Save as playlist') : null,
+    smartSql ? h('button', { class: 'btn', type: 'button', title: 'A playlist of whatever this query finds, now and after every scan', onClick: () => app.createSmartPlaylist(smartSql, savedName()) }, icon('smart', 18), 'Save as smart playlist') : null,
     iconButton('more', 'More options', (event) => app.collectionMenu(event.currentTarget, getTracks)),
   );
 }
