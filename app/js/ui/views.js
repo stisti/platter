@@ -6,6 +6,8 @@
 // state between renders except through `app`.
 
 import { searchLibrary, compareText, keyOf } from '../library.js';
+import { isSmart } from '../playlists.js';
+import { QueryError } from '../sqldb.js';
 import {
   h, icon, iconButton, formatTime, formatLength, plural, hueOf, openMenu, promptDialog, confirmDialog,
 } from './dom.js';
@@ -83,9 +85,18 @@ export function pageHeader(title, subtitle, ...actions) {
 
 export function playButtons(app, getTracks) {
   return [
-    h('button', { class: 'btn btn-primary', type: 'button', onClick: () => app.play(getTracks(), null, { shuffle: false }) }, icon('play', 18), 'Play'),
-    h('button', { class: 'btn', type: 'button', onClick: () => app.play(getTracks(), null, { shuffle: true }) }, icon('shuffle', 18), 'Shuffle'),
+    h('button', { class: 'btn btn-primary', type: 'button', onClick: () => playFrom(app, getTracks, { shuffle: false }) }, icon('play', 18), 'Play'),
+    h('button', { class: 'btn', type: 'button', onClick: () => playFrom(app, getTracks, { shuffle: true }) }, icon('shuffle', 18), 'Shuffle'),
   ];
+}
+
+/**
+ * Plays what `getTracks` gives: a list, or a promise of one (a smart
+ * playlist's query). Null is nothing to play, and the user has been told why.
+ */
+async function playFrom(app, getTracks, options) {
+  const tracks = await getTracks();
+  if (tracks) app.play(tracks, null, options);
 }
 
 export function emptyState(iconName, title, text, ...actions) {
@@ -116,7 +127,7 @@ function card(app, { href, art, title, detail, getTracks, menuLabel }) {
       'div',
       { class: 'card-art' },
       art,
-      iconButton('play', `Play ${title}`, () => app.play(getTracks(), null, { shuffle: false }), { size: 22, cls: 'card-play' }),
+      iconButton('play', `Play ${title}`, () => playFrom(app, getTracks, { shuffle: false }), { size: 22, cls: 'card-play' }),
     ),
     h('div', { class: 'card-title ellipsis', title }, title),
     h('div', { class: 'card-detail ellipsis muted' }, detail),
@@ -470,6 +481,17 @@ export function playlistsView(app) {
       'div',
       { class: 'grid' },
       playlists.list.map((p) => {
+        // A smart playlist's songs are only looked up (by its query) when it is played.
+        if (isSmart(p)) {
+          return card(app, {
+            href: `#/playlist/${encodeURIComponent(p.id)}`,
+            art: coverArt(app, null, { seed: p.id, placeholder: 'smart' }),
+            title: p.name,
+            detail: 'Smart playlist',
+            getTracks: () => app.playlistTracks(p),
+            menuLabel: p.name,
+          });
+        }
         const tracks = () => p.tracks.map((path) => app.lib.tracks.get(path)).filter(Boolean);
         const firstKey = tracks()[0]?._albumKey;
         return card(app, {
@@ -485,9 +507,36 @@ export function playlistsView(app) {
   );
 }
 
+/** Rename and Delete, for the menu of a playlist's page. */
+function playlistItems(app, playlist) {
+  return [
+    {
+      label: 'Rename',
+      icon: 'edit',
+      onClick: async () => {
+        const name = await promptDialog({ title: 'Rename playlist', label: 'Playlist name', value: playlist.name, okLabel: 'Rename' });
+        if (name) app.playlists.rename(playlist.id, name);
+      },
+    },
+    {
+      label: 'Delete playlist',
+      icon: 'trash',
+      danger: true,
+      onClick: async () => {
+        const ok = await confirmDialog({ title: `Delete “${playlist.name}”?`, message: 'The playlist is removed. Your music files are not touched.', okLabel: 'Delete', danger: true });
+        if (ok) {
+          await app.playlists.remove(playlist.id);
+          app.navigate('#/playlists');
+        }
+      },
+    },
+  ];
+}
+
 export function playlistView(app, id) {
   const playlist = app.playlists.get(id);
   if (!playlist) return notFound(app, 'playlist');
+  if (isSmart(playlist)) return smartPlaylistView(app, playlist);
   // Entries whose file is no longer in the library stay in the playlist (the
   // file may just be on a drive that hasn't been rescanned) but can't be played.
   const entries = playlist.tracks.map((path, position) => ({ path, position, track: app.lib.tracks.get(path) ?? null }));
@@ -582,26 +631,7 @@ export function playlistView(app, id) {
               { label: 'Play next', icon: 'playNext', onClick: () => app.playNext(tracks) },
               { label: 'Add to queue', icon: 'queue', onClick: () => app.addToQueue(tracks) },
               'separator',
-              {
-                label: 'Rename',
-                icon: 'edit',
-                onClick: async () => {
-                  const name = await promptDialog({ title: 'Rename playlist', label: 'Playlist name', value: playlist.name, okLabel: 'Rename' });
-                  if (name) app.playlists.rename(id, name);
-                },
-              },
-              {
-                label: 'Delete playlist',
-                icon: 'trash',
-                danger: true,
-                onClick: async () => {
-                  const ok = await confirmDialog({ title: `Delete “${playlist.name}”?`, message: 'The playlist is removed. Your music files are not touched.', okLabel: 'Delete', danger: true });
-                  if (ok) {
-                    await app.playlists.remove(id);
-                    app.navigate('#/playlists');
-                  }
-                },
-              },
+              ...playlistItems(app, playlist),
             ]),
           ),
         ),
@@ -610,6 +640,81 @@ export function playlistView(app, id) {
     entries.length
       ? h('div', { class: 'tracks' }, rows)
       : emptyState('playlist', 'This playlist is empty', 'Use “Add to playlist” on any song, album, artist or genre to fill it.'),
+  );
+}
+
+/**
+ * A smart playlist: the songs its query returns, in the query's order. The
+ * query runs whenever the page is drawn, so the songs follow rescans, playlist
+ * changes and setup SQL. Its songs can't be reordered or removed here; "Edit
+ * query" changes the query in the Query page.
+ */
+function smartPlaylistView(app, playlist) {
+  const songs = app.sql.playlistSongs(playlist.sql);
+  // The page shows why there is nothing to play; Play then says so too.
+  const getTracks = () => songs.then((s) => s.tracks, () => []);
+
+  let art = coverArt(app, null, { seed: playlist.id, placeholder: 'smart' });
+  const facts = h('p', { class: 'muted' }, '\u00a0');
+  const body = h('div', { class: 'smart-songs', 'aria-live': 'polite' });
+  const slow = setTimeout(() => body.replaceChildren(h('p', { class: 'muted query-status' }, 'Starting SQLite…')), 150);
+  songs.then(
+    ({ tracks, missing }) => {
+      clearTimeout(slow);
+      const cover = coverArt(app, tracks[0]?._albumKey, { seed: playlist.id, placeholder: 'smart' });
+      art.replaceWith(cover);
+      art = cover;
+      const duration = tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
+      facts.textContent = [plural(tracks.length, 'song'), duration ? formatLength(duration) : null, missing ? `${missing.toLocaleString()} not in the library` : null].filter(Boolean).join(' · ');
+      const row = (i) => trackRow(app, tracks[i], { list: tracks, index: i, showAlbum: true });
+      body.replaceChildren(
+        !tracks.length
+          ? emptyState('smart', 'No songs match the query', 'Songs it finds appear here, for example after a scan adds them.')
+          : tracks.length > 200
+            ? virtualList(app, { count: tracks.length, rowHeight: 52, renderRow: row })
+            : h('div', { class: 'tracks' }, tracks.map((_, i) => row(i))),
+      );
+    },
+    (err) => {
+      clearTimeout(slow);
+      facts.textContent = 'The query did not give a list of songs.';
+      const message = err instanceof QueryError ? err.message : `SQLite could not be started: ${err?.message ?? err}`;
+      body.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, message));
+    },
+  );
+
+  return h(
+    'div',
+    { class: 'page' },
+    h(
+      'header',
+      { class: 'hero' },
+      art,
+      h(
+        'div',
+        { class: 'hero-text' },
+        h('div', { class: 'eyebrow muted' }, 'Smart playlist'),
+        h('h1', null, playlist.name),
+        facts,
+        h(
+          'div',
+          { class: 'hero-actions' },
+          playButtons(app, getTracks),
+          h('button', { class: 'btn', type: 'button', title: playlist.sql, onClick: () => app.editSmartPlaylist(playlist) }, icon('code', 18), 'Edit query'),
+          iconButton('more', 'More options', (event) =>
+            openMenu(event.currentTarget, [
+              { label: 'Play next', icon: 'playNext', onClick: async () => app.playNext(await getTracks()) },
+              { label: 'Add to queue', icon: 'queue', onClick: async () => app.addToQueue(await getTracks()) },
+              // To a playlist of chosen songs: a copy of the songs as they are now.
+              { label: 'Add to playlist…', icon: 'playlistAdd', onClick: async () => app.addToPlaylist(await getTracks()) },
+              'separator',
+              ...playlistItems(app, playlist),
+            ]),
+          ),
+        ),
+      ),
+    ),
+    body,
   );
 }
 

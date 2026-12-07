@@ -1069,6 +1069,113 @@ test('query: saved queries, and setup SQL that adds genre families of the owner\
   });
 });
 
+test('smart playlists: made from a query, they follow the library, keep their query\'s order, and show but do not play offline', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    const titles = '.smart-songs .track-title';
+    const jazz = "SELECT path FROM songs WHERE genres LIKE '%jazz%' ORDER BY title";
+    await page.goto(`${app.url}#/query`);
+    await runQuery(page, jazz);
+    await expectTexts(page, '.query-results .track-title', ['Freddie Freeloader', 'So What']);
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.locator('dialog .text-input').fill('Jazz');
+    await page.locator('dialog').getByRole('button', { name: 'Save' }).click();
+    await expectTexts(page, '.query-chip .link-btn', ['Jazz']);
+
+    // Saved as a smart playlist, it is offered the saved query's name, and the saved query stays.
+    await page.locator('.query-results').getByRole('button', { name: 'Save as smart playlist' }).click();
+    assert.equal(await page.locator('dialog .text-input').inputValue(), 'Jazz');
+    await page.locator('dialog').getByRole('button', { name: 'Create' }).click();
+    await page.waitForSelector('.hero h1');
+    assert.equal(await page.locator('.hero h1').textContent(), 'Jazz');
+    assert.equal(await page.locator('.hero .eyebrow').textContent(), 'Smart playlist');
+    await expectTexts(page, titles, ['Freddie Freeloader', 'So What']);
+    await eventually(() => page.locator('.hero p').textContent(), (text) => assert.match(text, /^2 songs · /));
+    await expectTexts(page, '#side-playlists .nav-link', ['Jazz']);
+    assert.equal(await page.locator('.drag-handle').count(), 0, 'its songs are not reordered by hand');
+    assert.deepEqual(await page.evaluate(() => window.platter.sql.saved.map((q) => q.name)), ['Jazz']);
+
+    // Its songs can't be added to by hand: "Add to playlist" does not offer it.
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Dogs' }).click({ button: 'right' });
+    await page.locator('.menu-item', { hasText: 'Add to playlist' }).click();
+    await page.waitForSelector('dialog .text-input');
+    assert.equal(await page.locator('.dialog-list-item').count(), 0);
+    await page.keyboard.press('Escape');
+
+    // The Playlists page says what it is, without running its query.
+    await page.goto(`${app.url}#/playlists`);
+    await expectTexts(page, '.card-detail', ['Smart playlist']);
+
+    // A scan finds a new jazz song: it is in the open playlist, in the query's order.
+    await page.locator('#side-playlists .nav-link', { hasText: 'Jazz' }).click();
+    await expectTexts(page, titles, ['Freddie Freeloader', 'So What']);
+    await writeDrive(page, {
+      'Miles Davis/Kind of Blue/03 Blue in Green.flac': buildFlac({ tags: { TITLE: 'Blue in Green', ARTIST: 'Miles Davis', ALBUM: 'Kind of Blue', TRACKNUMBER: '3', DATE: '1959', GENRE: 'Jazz' }, playable: true }),
+    });
+    await page.evaluate(() => window.platter.rescan());
+    await waitForLibrary(page, SAMPLE_TRACKS + 1);
+    await expectTexts(page, titles, ['Blue in Green', 'Freddie Freeloader', 'So What']);
+    await page.locator('.hero').getByRole('button', { name: 'Play', exact: true }).click();
+    await waitForState(page, 'playing');
+    assert.deepEqual(await queueTitles(page), ['Blue in Green', 'Freddie Freeloader', 'So What']);
+    await bar(page).getByRole('button', { name: 'Pause' }).click();
+
+    // Edit query: the Query page edits it; a query that is not songs is refused.
+    await page.locator('.hero').getByRole('button', { name: 'Edit query' }).click();
+    await page.waitForSelector('.query-editing');
+    const editor = page.getByRole('textbox', { name: 'SQL query' });
+    assert.equal(await editor.inputValue(), jazz);
+    await expectTexts(page, '.query-results .track-title', ['Blue in Green', 'Freddie Freeloader', 'So What']);
+    await editor.fill('SELECT count(*) FROM tracks');
+    await page.getByRole('button', { name: 'Update playlist' }).click();
+    await expectToast(page, /“Jazz” was not changed\. A smart playlist's query must return a path column; this one returns the columns count\(\*\)\./);
+    await editor.fill(jazz.replace('ORDER BY title', 'ORDER BY title DESC'));
+    await page.getByRole('button', { name: 'Update playlist' }).click();
+    await page.waitForFunction(() => location.hash.startsWith('#/playlist/'));
+    await expectTexts(page, titles, ['So What', 'Freddie Freeloader', 'Blue in Green']);
+    await page.goto(`${app.url}#/query`);
+    await page.waitForSelector('.query-page');
+    assert.equal(await page.locator('.query-editing').count(), 0, 'done editing');
+    assert.deepEqual(await page.evaluate(() => window.platter.sql.saved.map((q) => q.sql)), [jazz], 'the saved query is its own');
+
+    // After a restart, with the drive unplugged: the songs show, but do not play.
+    await page.locator('#side-playlists .nav-link', { hasText: 'Jazz' }).click();
+    await unplugDrive(page);
+    await reloadApp(app);
+    await page.waitForFunction(() => window.platter.source.state === 'disconnected', null, { timeout: 20000 });
+    await expectTexts(page, titles, ['So What', 'Freddie Freeloader', 'Blue in Green']);
+    await page.locator('.hero').getByRole('button', { name: 'Play', exact: true }).click();
+    await page.waitForFunction(() => window.platter.player.track?.title === 'So What' && window.platter.player.state !== 'loading');
+    await expectToast(page, /isn’t connected/);
+    assert.equal((await playerState(page)).state, 'paused');
+  });
+});
+
+test('smart playlists: a query that no longer works shows its error, and playing it says why', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    // Setup SQL can take away a view a smart playlist's query uses.
+    const id = await page.evaluate(async () => (await window.platter.playlists.createSmart('Broken', 'SELECT path FROM my_view')).id);
+    await page.goto(`${app.url}#/playlist/${id}`);
+    await expectTexts(page, '.query-error', ['no such table: my_view']);
+    assert.equal(await page.locator('.hero p').textContent(), 'The query did not give a list of songs.');
+    await page.locator('.hero').getByRole('button', { name: 'Play', exact: true }).click();
+    await expectToast(page, /There is nothing to play here/);
+
+    await page.goto(`${app.url}#/playlists`);
+    await page.locator('.card', { hasText: 'Broken' }).hover();
+    await page.locator('.card', { hasText: 'Broken' }).getByRole('button', { name: 'Play Broken' }).click();
+    await expectToast(page, /“Broken” has no songs to play\. no such table: my_view/);
+
+    // An album list is not a list of songs either.
+    await page.evaluate((id) => window.platter.playlists.setSql(id, 'SELECT * FROM albums'), id);
+    await page.goto(`${app.url}#/playlist/${id}`);
+    await eventually(() => page.locator('.query-error').textContent(), (text) => assert.match(text, /^A smart playlist's query must return a path column; this one returns the columns album_key, /));
+    assert.equal(await page.evaluate(() => window.platter.player.state), 'idle');
+  });
+});
+
 test('query: unsaved setup SQL is kept across a reload until it is discarded or typed back', { skip }, async () => {
   await withApp(async (app) => {
     const { page } = app;

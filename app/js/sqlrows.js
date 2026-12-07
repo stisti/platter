@@ -13,6 +13,13 @@ import { familiesOf } from './genres.js';
 /** @import { Library } from './library.js' */
 
 /**
+ * A playlist as playlists.js stores it. A smart playlist has `sql`, and its
+ * songs are whatever that query returns (`tracks` stays empty); any other
+ * playlist is the songs in `tracks`, by path, in order.
+ * @typedef {{ id: string, name: string, tracks: string[], sql?: string }} PlaylistRecord
+ */
+
+/**
  * The tables and views. Recreated on every fill; documented for the owner in
  * README.md ("Queries"). Keys are the same strings the app uses everywhere
  * (a track's path, album.key, artist.key, keyOf(genre)) and are named the
@@ -65,7 +72,13 @@ CREATE TABLE genres (
 CREATE TABLE track_genres (path TEXT NOT NULL, genre TEXT NOT NULL, genre_key TEXT NOT NULL);
 CREATE TABLE album_genres (album_key TEXT NOT NULL, genre TEXT NOT NULL, genre_key TEXT NOT NULL);
 CREATE TABLE genre_family (genre_key TEXT NOT NULL, family TEXT NOT NULL, PRIMARY KEY (genre_key, family));
-CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE playlists (
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  sql           TEXT               -- a smart playlist's query; null for a playlist of chosen songs
+);
+-- Songs of the playlists of chosen songs. A smart playlist has none here: its
+-- songs are what its query returns, and a query cannot see its own result.
 CREATE TABLE playlist_tracks (playlist_id TEXT NOT NULL, position INTEGER NOT NULL, path TEXT NOT NULL);
 
 -- One wide row per track: what most queries want.
@@ -94,7 +107,7 @@ export const COLUMNS = {
   track_genres: ['path', 'genre', 'genre_key'],
   album_genres: ['album_key', 'genre', 'genre_key'],
   genre_family: ['genre_key', 'family'],
-  playlists: ['id', 'name'],
+  playlists: ['id', 'name', 'sql'],
   playlist_tracks: ['playlist_id', 'position', 'path'],
 };
 
@@ -112,7 +125,7 @@ function uniqueGenres(names) {
  * each row's values in `COLUMNS` order.
  *
  * @param {Library} lib from buildLibrary()
- * @param {{ playlists?: Array<{id: string, name: string, tracks: string[]}>, hasCover?: (albumKey: string) => boolean }} [options]
+ * @param {{ playlists?: PlaylistRecord[], hasCover?: (albumKey: string) => boolean }} [options]
  */
 export function libraryRows(lib, { playlists = [], hasCover = null } = {}) {
   const rows = Object.fromEntries(Object.keys(COLUMNS).map((table) => [table, []]));
@@ -149,7 +162,9 @@ export function libraryRows(lib, { playlists = [], hasCover = null } = {}) {
     for (const family of familiesOf(genre.name)) rows.genre_family.push([genre.key, family]);
   }
   for (const playlist of playlists) {
-    rows.playlists.push([playlist.id, playlist.name]);
+    const smart = typeof playlist.sql === 'string';
+    rows.playlists.push([playlist.id, playlist.name, smart ? playlist.sql : null]);
+    if (smart) continue;
     playlist.tracks.forEach((path, position) => rows.playlist_tracks.push([playlist.id, position, path]));
   }
   return rows;

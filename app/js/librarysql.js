@@ -1,20 +1,22 @@
-// Library SQL: SQL over the library, for the Query page.
+// Library SQL: SQL over the library, for the Query page and smart playlists.
 //
 // It keeps the SQL copy (an in-memory SQLite database filled from the built
 // library, the playlists and the covers; see sqlrows.js and sqldb.js) fresh,
 // holds the owner's setup SQL and saved queries, and reads a result as songs,
-// albums or a plain table.
+// albums or a plain table. A smart playlist's songs are its query's result,
+// read here as songs (playlistSongs).
 //
 // Nothing tells it to refill: it listens for `change` on the library state,
 // the playlists and the covers, and the next query refills the tables. Refills
 // are lazy, so a scan that adds a hundred covers costs nothing until a query
 // runs. SQLite itself (~1.5 MB) is only started by the first query.
 
-import { loadSqlite as defaultLoadSqlite, LibraryDatabase } from './sqldb.js';
+import { loadSqlite as defaultLoadSqlite, LibraryDatabase, QueryError } from './sqldb.js';
 import { libraryRows } from './sqlrows.js';
 
 /**
  * @import { Library, Track, Album } from './library.js'
+ * @import { PlaylistRecord } from './sqlrows.js'
  */
 
 /** Where saved queries and the setup SQL are kept (IndexedDB `kv` in the app). */
@@ -49,7 +51,7 @@ export class LibrarySql {
   /**
    * @param {object} o
    * @param {EventTarget & { current: Library }} o.library  Library state
-   * @param {EventTarget & { list: Array<{id: string, name: string, tracks: string[]}> }} o.playlists
+   * @param {EventTarget & { list: PlaylistRecord[] }} o.playlists
    * @param {EventTarget & { has(albumKey: string): boolean }} o.covers
    * @param {KeyValueStore} o.kv
    * @param {() => Promise<any>} [o.loadSqlite]  starts SQLite (Node tests pass the .wasm bytes)
@@ -119,6 +121,24 @@ export class LibrarySql {
     const result = db.run(sql);
     const ms = performance.now() - started;
     return { ...result, ms, ...readResult(this.library.current, result) };
+  }
+
+  /**
+   * A smart playlist's songs: what its query returns, in the order it returns
+   * them, read as the Query page reads a list of songs. A result that is not a
+   * list of songs (no `path` column) is an error, like an error in the SQL:
+   * the playlist must not quietly look empty. Throws QueryError for both; any
+   * other error means SQLite could not be started.
+   * @param {string} sql
+   * @returns {Promise<{ tracks: Track[], missing: number, truncated: boolean }>}
+   */
+  async playlistSongs(sql) {
+    const result = await this.run(sql);
+    if (result.kind !== 'songs') {
+      const returns = result.columns.length ? `returns the columns ${result.columns.join(', ')}` : 'returns no columns';
+      throw new QueryError(`A smart playlist's query must return a path column; this one ${returns}.`);
+    }
+    return { tracks: result.tracks, missing: result.missing, truncated: result.truncated };
   }
 
   /** The tables and views (with the owner's own); empty until SQLite has started. */

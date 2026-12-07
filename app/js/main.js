@@ -4,12 +4,13 @@
 import { db, kvStore, trackStore } from './db.js';
 import { MusicSource } from './source.js';
 import { Player } from './player.js';
-import { Playlists } from './playlists.js';
+import { Playlists, isSmart } from './playlists.js';
 import { CoverStore } from './covers.js';
 import { LibraryState } from './librarystate.js';
 import { readTrack } from './tags.js';
 import { keyOf } from './library.js';
 import { LibrarySql } from './librarysql.js';
+import { QueryError } from './sqldb.js';
 import { h, icon, iconButton, toast, openMenu, plural, promptDialog, playlistDialog } from './ui/dom.js';
 import {
   albumsView, albumView, artistsView, artistView, genresView, genreView, songsView,
@@ -174,7 +175,7 @@ const app = {
     if (!paths.length) return;
     const choice = await playlistDialog({
       title: paths.length === 1 ? 'Add to playlist' : `Add ${plural(paths.length, 'song')} to playlist`,
-      playlists: this.playlists.list,
+      playlists: this.playlists.list.filter((p) => !isSmart(p)), // a query chooses a smart playlist's songs
     });
     if (!choice) return;
     let playlist;
@@ -187,6 +188,44 @@ const app = {
     toast(`Added to “${playlist.name}”`, {
       action: { label: 'Open', onClick: () => this.navigate(`#/playlist/${encodeURIComponent(playlist.id)}`) },
     });
+  },
+
+  /**
+   * Makes a smart playlist of `sql` (the user names it; `name` is the
+   * suggestion) and opens it.
+   */
+  async createSmartPlaylist(sql, name = '') {
+    const chosen = await promptDialog({ title: 'New smart playlist', label: 'Playlist name', value: name, okLabel: 'Create' });
+    if (!chosen) return null;
+    const playlist = await this.playlists.createSmart(chosen, sql);
+    this.navigate(`#/playlist/${encodeURIComponent(playlist.id)}`);
+    return playlist;
+  },
+
+  /** Opens a smart playlist's query in the Query page, to change it there. */
+  editSmartPlaylist(playlist) {
+    this.setPref('querySql', playlist.sql);
+    this.setPref('queryRan', playlist.sql);
+    this.setPref('queryView', null);
+    this.setPref('queryPlaylist', playlist.id);
+    this.navigate('#/query');
+  },
+
+  /**
+   * A playlist's songs in the library, for playing it from a menu or card. A
+   * smart playlist's come from its query (starting SQLite if it has not);
+   * if that fails, the user is told why and the answer is null.
+   * @returns {Promise<object[]|null>}
+   */
+  async playlistTracks(playlist) {
+    if (!isSmart(playlist)) return playlist.tracks.map((path) => this.lib.tracks.get(path)).filter(Boolean);
+    try {
+      return (await this.sql.playlistSongs(playlist.sql)).tracks;
+    } catch (err) {
+      const why = err instanceof QueryError ? err.message : `SQLite could not be started: ${err?.message ?? err}`;
+      toast(`“${playlist.name}” has no songs to play. ${why}`, { kind: 'error', duration: 8000 });
+      return null;
+    }
   },
 
   // -------------------------------------------------------------- menus
@@ -203,15 +242,23 @@ const app = {
     ]);
   },
 
-  /** Menu for anything that stands for a list of tracks: an album, artist, genre, playlist. */
+  /**
+   * Menu for anything that stands for a list of tracks: an album, artist,
+   * genre, playlist. `getTracks` may return a promise (a smart playlist's
+   * query); null means there is nothing to do, and the user has been told why.
+   */
   collectionMenu(anchor, getTracks) {
+    const withTracks = (fn) => async () => {
+      const tracks = await getTracks();
+      if (tracks) fn(tracks);
+    };
     openMenu(anchor, [
-      { label: 'Play', icon: 'play', onClick: () => this.play(getTracks(), null, { shuffle: false }) },
-      { label: 'Shuffle', icon: 'shuffle', onClick: () => this.play(getTracks(), null, { shuffle: true }) },
+      { label: 'Play', icon: 'play', onClick: withTracks((tracks) => this.play(tracks, null, { shuffle: false })) },
+      { label: 'Shuffle', icon: 'shuffle', onClick: withTracks((tracks) => this.play(tracks, null, { shuffle: true })) },
       'separator',
-      { label: 'Play next', icon: 'playNext', onClick: () => this.playNext(getTracks()) },
-      { label: 'Add to queue', icon: 'queue', onClick: () => this.addToQueue(getTracks()) },
-      { label: 'Add to playlist…', icon: 'playlistAdd', onClick: () => this.addToPlaylist(getTracks()) },
+      { label: 'Play next', icon: 'playNext', onClick: withTracks((tracks) => this.playNext(tracks)) },
+      { label: 'Add to queue', icon: 'queue', onClick: withTracks((tracks) => this.addToQueue(tracks)) },
+      { label: 'Add to playlist…', icon: 'playlistAdd', onClick: withTracks((tracks) => this.addToPlaylist(tracks)) },
     ]);
   },
 
