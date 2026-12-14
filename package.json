@@ -14,8 +14,8 @@
     "icons": "node scripts/make-icons.mjs",
     "scan-dir": "node scripts/scan-dir.mjs",
     "fuzz:parsers": "node scripts/fuzz-parsers.mjs",
-    "rip": "uv run --project scripts/rip scripts/rip/platter_rip.py",
-    "years": "uv run --project scripts/rip scripts/rip/platter_years.py",
+    "rip": "uv run --no-dev --project scripts/rip scripts/rip/platter_rip.py",
+    "years": "uv run --no-dev --project scripts/rip scripts/rip/platter_years.py",
     "test:rip": "uv run --project scripts/rip python -m unittest discover -s scripts/rip -p \"test_*.py\"",
     "version": "node scripts/sync-version.mjs && git add app/js/version.js"
   },
@@ -23,6 +23,7 @@
     "node": ">=20"
   },
   "devDependencies": {
+    "fast-check": "4.11.0",
     "playwright-core": "1.64.1",
     "typescript": "7.0.2"
   }

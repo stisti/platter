@@ -10,6 +10,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
 import platter_rip as pr  # noqa: E402
+from strategies import read_toc_response  # noqa: E402
 
 # READ TOC response of a real disc (Kitaro, Tunhuang), as the drive returned it.
 KITARO_TOC = bytes.fromhex(
@@ -67,10 +68,7 @@ class TocTest(unittest.TestCase):
 
     def test_enhanced_cd(self):
         # Audio tracks 1-2, data track 3 in a second session.
-        entries = [(1, 0x10, 0), (2, 0x10, 20000), (3, 0x14, 60000), (0xaa, 0x14, 90000)]
-        data = b'\x00\x22\x01\x03' + b''.join(
-            bytes([0, c, n, 0]) + struct.pack('>i', lba) for n, c, lba in entries)
-        toc = pr.parse_toc(data)
+        toc = pr.parse_toc(read_toc_response([(1, 0, 0), (2, 0, 20000), (3, 4, 60000), (0xaa, 4, 90000)]))
         self.assertEqual(toc.tracks, [(1, 0), (2, 20000)])
         self.assertEqual(toc.leadout, 60000 - 11400)
         self.assertEqual(toc.data_tracks, [(3, 60000)])
@@ -143,6 +141,7 @@ class NamingTest(unittest.TestCase):
     def test_safe_name(self):
         self.assertEqual(pr.safe_name('AC/DC: Live?'), 'AC_DC_ Live_')
         self.assertEqual(pr.safe_name('Trailing dots...'), 'Trailing dots')
+        self.assertEqual(pr.safe_name('No-break space\xa0.'), 'No-break space')
         self.assertEqual(pr.safe_name('喜多郎'), '喜多郎')
         self.assertLessEqual(len(pr.safe_name('あ' * 100).encode()), 120)
 
@@ -595,6 +594,16 @@ class GnuDBTest(unittest.TestCase):
         self.assertEqual(entry['TTITLE1'], '404 Not Found')
         self.assertEqual(pr.parse_cddb_query(['210 Found', 'rock 12345678 The 500 / Best of', '.'])[0],
                          [('rock', '12345678', 'The 500 / Best of')])
+        self.assertEqual(pr.parse_cddb_query(['210 Found', 'rock 4e0b2a0c 400 Blows / Black Rabbit', '.'])[0],
+                         [('rock', '4e0b2a0c', '400 Blows / Black Rabbit')])
+
+    def test_only_a_newline_ends_a_line(self):
+        from unittest import mock
+        # U+0085 is what Windows-1252's "…" becomes when read as Latin-1.
+        answer = '210 rock 7a0a6f09 entry follows\r\nDTITLE=A / B\r\nTTITLE0=Wait\x85 for it\r\n.\r\n'
+        with mock.patch.object(pr, 'http_get', return_value=answer.encode()):
+            lines = pr.cddb('cddb read rock 7a0a6f09', 'hello')
+        self.assertEqual(pr.parse_xmcd(lines)['TTITLE0'], 'Wait\x85 for it')
 
     def test_client_name_is_descriptive(self):
         # https://gnudb.org/howtognudb.php: long descriptive name, "v" + version.

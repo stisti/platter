@@ -39,6 +39,7 @@ import collections
 import csv
 import difflib
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -574,8 +575,10 @@ def write_plan(path, rows):
 
 def read_plan(path):
     with open(path, newline='') as f:
-        lines = [line for line in f if not line.startswith('#') and line.strip()]
-    rows = list(csv.DictReader(lines, delimiter='\t'))
+        # Only the comment block at the top: further down, a line starting with "#"
+        # may be part of a value with a line break in it (csv quotes those).
+        table = itertools.dropwhile(lambda line: line.startswith('#') or not line.strip(), f)
+        rows = list(csv.DictReader(table, delimiter='\t'))
     for row in rows:
         missing = [k for k in ('apply', 'original_date', 'album_artist', 'album', 'release_group') if k not in row]
         if missing:

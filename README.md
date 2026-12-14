@@ -497,6 +497,29 @@ parser's own "not a … file" error. After refactoring a parser,
 those files exactly as the version at that git ref does
 (`--rounds` and `--seed` vary the corpus).
 
+They also include property tests (`test/*.property.test.mjs`, with
+[fast-check](https://fast-check.dev/)): instead of a few examples, each
+states a rule that must hold for any input and checks it against many
+generated ones, such as music folders, queue operations, equalizer settings
+or tag values. For example: rebuilding a library changes nothing, the order
+tracks are read in does not change the library, a search for any piece of a
+title finds it, a cut undoes the same boost, a sync interrupted at any point
+loses no track. A failing input is shrunk to the simplest one that still
+fails and reported with the seed that found it. Each run uses a new seed;
+`PROPERTY_SEED=<seed>` repeats one, `PROPERTY_RUNS=5000` tries more inputs
+(the default is 100 per rule). The generators of library data are in
+`test/helpers/arbitrary.mjs`.
+
+The ripper and the year tool have property tests too
+(`scripts/rip/test_*_properties.py`, with
+[Hypothesis](https://hypothesis.readthedocs.io/), part of `npm run test:rip`).
+For example: a track the ripper calls clean is exactly what the disc holds,
+however the drive misreads; a disc's table of contents and its Windows Media
+Player MCDI give the same disc ID; a GnuDB entry reads back with the titles it
+was sent; a written plan reads back row for row. A failure prints the
+simplest failing input and a `@reproduce_failure(...)` line to paste above
+the test to repeat it; `PROPERTY_RUNS=5000` works there too.
+
 The browser tests need a Chromium: one downloaded by Playwright
 (`npx playwright-core install chromium`), a system one, or `CHROME_PATH=…`;
 without one they are skipped (in CI, where `CI` is set, they fail instead). They

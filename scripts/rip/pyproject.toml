@@ -14,3 +14,8 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.173.3",
+]

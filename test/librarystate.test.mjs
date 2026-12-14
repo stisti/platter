@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { LibraryState } from '../app/js/librarystate.js';
 import { readTrack } from '../app/js/tags.js';
-import { buildFlac, fakeDirectory } from './helpers/media.mjs';
+import { buildFlac, fakeDirectory, treeOf } from './helpers/media.mjs';
 import { memoryTrackStore } from './helpers/trackstore.mjs';
 
 const ALBUM = { ARTIST: 'Band', ALBUM: 'Tapes' };
@@ -16,14 +16,7 @@ const unknown = () => buildFlac({ tags: { ...ALBUM, TITLE: 'Unknown', TRACKNUMBE
 
 /** A drive with the two-song album; `extra` adds or replaces files by path. */
 function drive(extra = {}) {
-  const tree = { Band: { Tapes: { '01 Known.flac': known(), '02 Unknown.flac': unknown() } } };
-  for (const [path, value] of Object.entries(extra)) {
-    const parts = path.split('/');
-    let dir = tree;
-    for (const part of parts.slice(0, -1)) dir = dir[part] ??= {};
-    dir[parts.at(-1)] = value;
-  }
-  return fakeDirectory(tree);
+  return fakeDirectory(treeOf([[KNOWN, known()], [UNKNOWN, unknown()], ...Object.entries(extra)]));
 }
 
 /** Library state with change reasons recorded. */

@@ -66,7 +66,8 @@ export class PlayQueue {
 
   clear() {
     this.items = [];
-    this._original = null;
+    // While shuffled, songs added from now on still have an order to go back to.
+    this._original = this.shuffle ? [] : null;
     this.index = -1;
   }
 
@@ -80,7 +81,7 @@ export class PlayQueue {
       this._original = this.items.slice();
       const upcoming = shuffleInPlace(this.items.slice(this.index + 1), this._random);
       this.items = this.items.slice(0, this.index + 1).concat(upcoming);
-    } else if (this._original) {
+    } else {
       this.items = this._original;
       this._original = null;
       if (current) this.index = this.items.indexOf(current);
@@ -204,13 +205,14 @@ export class PlayQueue {
 
   /** Restores a queue saved with toJSON(). Tolerates missing or damaged data. */
   restore(data) {
+    const usable = data && Array.isArray(data.items);
+    if (usable) this.shuffle = Boolean(data.shuffle);
     this.clear();
-    if (!data || !Array.isArray(data.items)) return;
+    if (!usable) return;
     this.items = data.items.map((id) => ({ uid: nextUid(), id }));
     this.index = this.items.length
       ? Math.min(Math.max(Number(data.index) || 0, 0), this.items.length - 1)
       : -1;
-    this.shuffle = Boolean(data.shuffle);
     this.repeat = REPEAT_MODES.includes(data.repeat) ? data.repeat : 'off';
     if (this.shuffle) {
       const order = Array.isArray(data.original) ? data.original.map((i) => this.items[i]) : null;
