@@ -20,7 +20,7 @@ import platter_rip as pr
 
 settings.register_profile(
     'platter',
-    max_examples=int(os.environ.get('PROPERTY_RUNS', 100)),
+    max_examples=int(os.environ.get('PROPERTY_RUNS', '100')),
     deadline=None,  # timing varies too much (numpy's first call, a busy CI machine) to fail on it
     print_blob=True,  # the @reproduce_failure line, so a CI failure can be repeated
 )

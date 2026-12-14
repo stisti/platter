@@ -212,8 +212,10 @@ def find_drives():
             with open(os.path.join(sysdir, 'device', 'type')) as f:
                 if f.read().strip() != '5':  # 5 = CD/DVD
                     continue
-            vendor = open(os.path.join(sysdir, 'device', 'vendor')).read().strip()
-            model = open(os.path.join(sysdir, 'device', 'model')).read().strip()
+            with open(os.path.join(sysdir, 'device', 'vendor')) as f:
+                vendor = f.read().strip()
+            with open(os.path.join(sysdir, 'device', 'model')) as f:
+                model = f.read().strip()
         except OSError:
             continue
         drives.append(('/dev/bsg/' + os.path.basename(sysdir), f'{vendor} {model}'))
@@ -518,7 +520,7 @@ class Reader:
 
         Returns a Verified.
         """
-        first, count, skip = window
+        first, count, _skip = window
         chunk_bytes = CHUNK * SECTOR
         n_chunks = -(-count // CHUNK)
         if self.out_of_time():
@@ -764,7 +766,7 @@ def parse_xmcd(lines):
         entry[key] = entry.get(key, '') + value
     if 'DTITLE' not in entry:
         raise Unavailable(f'GnuDB sent no disc entry: {lines[0].strip()!r}')
-    unescape = lambda v: re.sub(r'\\([nt\\])', lambda m: _XMCD_ESCAPES[m.group(1)], v)  # noqa: E731
+    unescape = lambda v: re.sub(r'\\([nt\\])', lambda m: _XMCD_ESCAPES[m.group(1)], v)
     return {k: unescape(v) for k, v in entry.items()}
 
 
@@ -811,7 +813,8 @@ def lookup_gnudb(toc, log=print, waits=GNUDB_RETRY_WAITS, hello=None):
             log('GnuDB has only similar discs, not this one: ' + '; '.join(title for _, _, title in inexact[:5]))
         releases = []
         for cat, discid, _ in exact:
-            entry = parse_xmcd(_retrying('GnuDB', lambda: cddb(f'cddb read {cat} {discid}', hello), waits, log))
+            read = f'cddb read {cat} {discid}'
+            entry = parse_xmcd(_retrying('GnuDB', lambda: cddb(read, hello), waits, log))  # noqa: B023  # called before the loop moves on
             releases.append(xmcd_release(entry, cat, discid, toc))
         return releases
     except urllib.error.HTTPError as e:
@@ -1133,7 +1136,7 @@ def run_backup(argv, log):
     """Run the backup command, its output shown as it goes. True when it succeeded."""
     log(f'Backing up: {shlex.join(argv)}')
     try:
-        code = subprocess.run(argv).returncode
+        code = subprocess.run(argv, check=False).returncode
         why = f'exit status {code}'
     except OSError as e:
         code, why = None, str(e)

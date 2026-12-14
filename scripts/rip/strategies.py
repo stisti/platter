@@ -13,7 +13,7 @@ DATA_CONTROLS = [0x4, 0x6]
 
 
 @st.composite
-def discs(draw, leading_data=st.booleans(), trailing_data=st.booleans()):
+def discs(draw, leading_data=st.booleans(), trailing_data=st.booleans()):  # noqa: B008  # strategies are immutable
     """(READ TOC entries [(number, control, lba)] with the lead-out last, the audio Toc they describe).
 
     Audio tracks, maybe after a data track 1 (a mixed-mode CD), maybe followed

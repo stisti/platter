@@ -10,7 +10,8 @@ import struct
 from unittest import mock
 
 import numpy as np
-from hypothesis import example, given, strategies as st
+from hypothesis import example, given
+from hypothesis import strategies as st
 from hypothesis.extra import numpy as nps
 
 import platter_rip as pr

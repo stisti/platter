@@ -37,7 +37,7 @@ class TestToc:
         # The database file AccurateRip serves for this disc.
         assert kitaro.accuraterip_url().startswith('http://www.accuraterip.com/accuraterip/')
         assert 'dBAR-009-' in kitaro.accuraterip_url()
-        id1, id2, cddb = kitaro.accuraterip_ids()
+        id1, _id2, cddb = kitaro.accuraterip_ids()
         assert id1 == sum(lba for _, lba in kitaro.tracks) + 192483
         assert cddb & 0xFF == 9
 
@@ -583,8 +583,10 @@ class TestGnuDB:
         # and `cddb read` alike (2026-11-21).
         lines = [
             "210 Found exact matches, list follows (until terminating `.')",
-            'data 3509526 500 Unknown application / developer email for platter-rip 1.0 '
-            'see https://gnudb.org/howtognudb.php',
+            (
+                'data 3509526 500 Unknown application / developer email for platter-rip 1.0 '
+                'see https://gnudb.org/howtognudb.php'
+            ),
             '.',
         ]
         with pytest.raises(pr.Unavailable, match='Unknown application'):

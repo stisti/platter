@@ -2,10 +2,12 @@
 for the examples in test_platter_years.py (conftest.py says how many
 inputs and how to repeat a failure). Run: npm run test:rip"""
 
+import itertools
 import os
 import tempfile
 
-from hypothesis import given, strategies as st
+from hypothesis import given
+from hypothesis import strategies as st
 
 import platter_rip as pr
 import platter_years as py
@@ -43,7 +45,7 @@ class TestMcdiProperties:
             'values',
         )
         count = data.draw(st.just(len(values) - 2) | st.integers(0, 100) | st.none(), 'track count')
-        text = '+'.join('%X' % v for v in ([] if count is None else [count]) + values)
+        text = '+'.join(f'{v:X}' for v in ([] if count is None else [count]) + values)
         toc = py.toc_from_mcdi(text)
         if toc is not None:
             assert mcdi_of(toc) == text
@@ -54,7 +56,7 @@ class TestMcdiProperties:
         if toc is not None:
             starts = [lba for _, lba in toc.tracks] + [toc.leadout]
             assert starts[0] >= 0
-            assert all(a < b for a, b in zip(starts, starts[1:]))
+            assert all(a < b for a, b in itertools.pairwise(starts))
 
 
 # A title with something fold() keeps, on one line: like app/js/tags.js, the year tool

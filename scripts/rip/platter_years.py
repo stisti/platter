@@ -43,7 +43,6 @@ import itertools
 import json
 import os
 import re
-import shutil
 import struct
 import sys
 import tempfile
@@ -55,19 +54,23 @@ import mutagen.flac
 import mutagen.mp4
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import platter_rip as pr  # noqa: E402
+import platter_rip as pr
 
 CACHE_ROOT = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'platter-years')
 DEFAULT_PLAN = os.path.join(CACHE_ROOT, 'plan.tsv')
 TEMP_SUFFIX = '.platter-years'  # hidden temp files next to the originals: .<name>.platter-years
 
-SKIPPED_DIRS = re.compile(r'^(\$RECYCLE\.BIN|System Volume Information|lost\+found|@eaDir)$', re.I)
+SKIPPED_DIRS = re.compile(r'^(\$RECYCLE\.BIN|System Volume Information|lost\+found|@eaDir)$', re.IGNORECASE)
 PROTECTED_CODECS = ('drms', 'drmi', 'p608')
 
 # Stand-in tags written by rippers that could not identify a CD (as in app/js/tags.js).
-PLACEHOLDER_ARTIST = re.compile(r'^(unknown artist|tuntematon esittäjä|okänd artist|unbekannter interpret)$', re.I)
-PLACEHOLDER_ALBUM = re.compile(r'^(unknown album|tuntematon albumi|okänt album|unbekanntes album)(\s*\(.*\))?$', re.I)
-DISC_SUFFIX = re.compile(r'^(.*\S)\s*[\[(](?:disc|disk|cd)\s*\d+[\])]$', re.I)
+PLACEHOLDER_ARTIST = re.compile(
+    r'^(unknown artist|tuntematon esittäjä|okänd artist|unbekannter interpret)$', re.IGNORECASE
+)
+PLACEHOLDER_ALBUM = re.compile(
+    r'^(unknown album|tuntematon albumi|okänt album|unbekanntes album)(\s*\(.*\))?$', re.IGNORECASE
+)
+DISC_SUFFIX = re.compile(r'^(.*\S)\s*[\[(](?:disc|disk|cd)\s*\d+[\])]$', re.IGNORECASE)
 
 MP4_FREEFORM = '----:com.apple.iTunes:'
 MP4_NAMES = {'ORIGINALDATE': 'ORIGINALDATE', 'MUSICBRAINZ_RELEASEGROUPID': 'MusicBrainz Release Group Id'}
@@ -92,7 +95,7 @@ def strip_disc(album):
     return m.group(1) if m else album
 
 
-TYPE_SUFFIX = re.compile(r'\s+-\s+(EP|Single)$', re.I)
+TYPE_SUFFIX = re.compile(r'\s+-\s+(EP|Single)$', re.IGNORECASE)
 
 
 def search_title(album):
@@ -466,7 +469,7 @@ def from_disc_lookup(album, response, exact):
     if not plausible:
         return None
     # Several candidates: take the earliest plausible one, ask a human.
-    pick = sorted(plausible, key=lambda x: x.get('first-release-date') or '9999')[0]
+    pick = min(plausible, key=lambda x: x.get('first-release-date') or '9999')
     return Match(
         method,
         'check',
@@ -504,7 +507,7 @@ def lookup_disc(album, refresh, log):
     if not matches:
         return None
     groups = {m.group_id for m in matches}
-    best = sorted(matches, key=lambda m: ({'yes': 0, 'check': 1}[m.decision], m.method != 'discid'))[0]
+    best = min(matches, key=lambda m: ({'yes': 0, 'check': 1}[m.decision], m.method != 'discid'))
     if len(groups) > 1:
         best.decision = 'check'
         best.note = (best.note + '; ' if best.note else '') + f'the {len(matches)} discs point to different albums'
@@ -734,7 +737,7 @@ def add_tags(path, kind, tags):
         f = mutagen.flac.FLAC(path)
         if f.tags is None:
             f.add_tags()
-        present = {k.upper() for k in f.tags.keys()}
+        present = {k.upper() for k in f.tags.keys()}  # noqa: SIM118  # a FLAC's tags iterate as (key, value) pairs
         for k, v in tags.items():
             if v and k not in present:
                 f.tags[k] = [v]
@@ -745,7 +748,7 @@ def add_tags(path, kind, tags):
         f = mutagen.mp4.MP4(path)
         if f.tags is None:
             f.add_tags()
-        present = {k.upper() for k in f.tags.keys()}
+        present = {k.upper() for k in f.tags.keys()}  # noqa: SIM118  # a FLAC's tags iterate as (key, value) pairs
         for k, v in tags.items():
             atom = MP4_FREEFORM + MP4_NAMES[k]
             if v and atom.upper() not in present:

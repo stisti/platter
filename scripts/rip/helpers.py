@@ -42,4 +42,4 @@ class Clock:
 def mcdi_of(toc):
     """The WM/MCDI string Windows Media Player would have written for `toc`."""
     values = [len(toc.tracks)] + [lba + 150 for _, lba in toc.tracks] + [toc.leadout + 150]
-    return '+'.join('%X' % v for v in values)
+    return '+'.join(f'{v:X}' for v in values)
