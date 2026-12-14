@@ -165,7 +165,7 @@ function decodeText(d) {
   if (d.length < 2) return [];
   const body = d.subarray(1);
   const text = decoderFor(d[0], body).decode(body);
-  return text.split('\u0000').map((s) => s.replace(/^﻿/, '').trim()).filter(Boolean);
+  return text.split('\u0000').map((s) => s.replace(/^\uFEFF/, '').trim()).filter(Boolean);
 }
 
 function parsePictureHeader(d, isV22) {

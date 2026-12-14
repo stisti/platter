@@ -751,7 +751,7 @@ function savePosition() {
 }
 
 async function restoreSession() {
-  let queue = null;
+  let queue;
   try {
     queue = await db.get('kv', 'queue');
   } catch {

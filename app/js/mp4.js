@@ -25,8 +25,7 @@ const FREEFORM_MAP = { ORIGINALDATE: 'ORIGINALDATE', ORIGINALYEAR: 'ORIGINALYEAR
 const MAX_TEXT = 8192;
 const TYPE_UTF8 = 1;
 const TYPE_UTF16 = 2;
-const TYPE_JPEG = 13;
-const TYPE_PNG = 14;
+const TYPE_PNG = 14; // any other cover type (13 is JPEG) is taken as JPEG
 
 /** Reads one box header. Returns null when there is no valid box at `pos`. */
 async function readBox(reader, pos, limit) {

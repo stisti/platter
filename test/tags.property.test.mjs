@@ -143,6 +143,7 @@ test('splitGenres: each genre once (case aside), none empty, and a second time c
   fc.assert(fc.property(fc.array(genreValue, { maxLength: 4 }), (values) => {
     const genres = splitGenres(values);
     for (const g of genres) {
+      // eslint-disable-next-line no-control-regex -- NUL separates ID3v2.4 values
       assert.ok(g !== '' && g === g.trim() && !/[;\u0000]/.test(g) && !/\s\s/.test(g), `${JSON.stringify(g)} is a tidy genre`);
     }
     assert.equal(new Set(genres.map((g) => g.toLowerCase())).size, genres.length, 'no genre twice');

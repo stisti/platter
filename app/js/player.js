@@ -406,7 +406,7 @@ export class Player extends EventTarget {
     const track = this.track;
     const token = this._token;
     // A decode error and an unplugged drive look alike to <audio>; ask the source which it is.
-    let state = 'connected';
+    let state;
     try {
       state = await this.source.check();
     } catch {
