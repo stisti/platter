@@ -24,7 +24,7 @@ import { buildLibrary, toRecord } from './library.js';
  */
 
 /** An automatic scan that would remove at least this many tracks, and over half the library, removes none. */
-const SUSPICIOUS_REMOVALS = 10;
+export const SUSPICIOUS_REMOVALS = 10;
 /** On a first scan, show what has been found so far at most this often (ms). */
 const PREVIEW_EVERY = 2500;
 

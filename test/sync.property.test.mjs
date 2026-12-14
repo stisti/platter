@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { syncLibrary } from '../app/js/sync.js';
+import { SUSPICIOUS_REMOVALS, syncLibrary } from '../app/js/sync.js';
 import { emptyLibrary } from '../app/js/library.js';
 import { readTrack } from '../app/js/tags.js';
 import fc from './helpers/fc.mjs';
@@ -58,7 +58,9 @@ const scenario = fc.record({
   before: fc.subarray(POOL),
   changes: fc.array(fc.constantFrom('same', 'same', 'gone', 'retagged', 'added'), { minLength: POOL.length, maxLength: POOL.length }),
   wrongDrive: fc.boolean(), // most of the library missing: a different or half-ready drive
-  unplugAt: fc.option(fc.nat(60), { nil: null }),
+  // A sync here takes about 9 steps and at most about 20 (a listing for each
+  // folder, a read for each new or changed file); null: the drive stays.
+  unplugAt: fc.option(fc.nat(20), { nil: null }),
   quiet: fc.boolean(), // an automatic scan, not one the user asked for
 });
 
@@ -117,7 +119,7 @@ test('a sync never loses a track to a vanishing drive, and otherwise matches the
       for (const [path, { title }] of now) assert.equal(store.tracks.get(path).title, title, `${path} as tagged now`);
       const removed = storedBefore.filter((r) => !now.has(r.path)).length;
       assert.equal(outcome.removed, removed);
-      if (quiet) assert.ok(removed < 10 || removed * 2 <= storedBefore.length, 'an automatic scan never removes most of the library');
+      if (quiet) assert.ok(removed < SUSPICIOUS_REMOVALS || removed * 2 <= storedBefore.length, 'an automatic scan never removes most of the library');
     }
     // Whatever happened, every stored record is one that a drive really had.
     for (const r of store.tracks.values()) {

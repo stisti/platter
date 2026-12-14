@@ -130,10 +130,16 @@ class Move extends Step {
   }
   apply(model, q) {
     const [from, to] = [this.from % q.length, this.to % q.length];
-    const entry = q.items[from];
+    const dragged = (order) => {
+      const moved = [...order];
+      moved.splice(to, 0, ...moved.splice(from, 1));
+      return moved;
+    };
+    const expected = dragged(uids(q.items));
     keepsCurrent(q, () => q.move(from, to));
-    assert.equal(q.items[to], entry, 'the entry is where it was dragged');
-    if (!q.shuffle) model.order = uids(q.items);
+    assert.deepEqual(uids(q.items), expected, 'the dragged entry moves, and nothing else');
+    // A drag in a shuffled queue leaves the order to go back to alone.
+    if (!q.shuffle) model.order = dragged(model.order);
   }
   toString = () => `move(${this.from}, ${this.to})`;
 }
@@ -178,10 +184,14 @@ class Prune extends Step {
   apply(model, q) {
     const current = q.current();
     const exists = (id) => !this.gone.includes(id);
+    // Which song each entry plays, taken before the prune: the model decides
+    // for itself what stays, rather than taking what the queue kept.
+    const idOf = new Map(q.items.map((e) => [e.uid, e.id]));
+    const stays = (uid) => exists(idOf.get(uid));
+    const expected = uids(q.items).filter(stays);
     keepsCurrent(q, () => assert.equal(q.prune(exists), !current || exists(current.id), 'tells whether the current song survived'));
-    assert.ok(q.items.every((e) => exists(e.id)), 'no gone song is left');
-    const kept = new Set(uids(q.items));
-    model.order = model.order.filter((uid) => kept.has(uid));
+    assert.deepEqual(uids(q.items), expected, 'the gone songs leave, the rest stay in order');
+    model.order = model.order.filter(stays);
   }
   toString = () => `prune(gone: ${JSON.stringify(this.gone)})`;
 }

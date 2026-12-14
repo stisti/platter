@@ -145,8 +145,12 @@ test('artists and genres point at the albums and tracks that name them', () => {
 });
 
 test('the SQL tables have one row per song and every key points at an existing row', () => {
-  forEveryLibrary((lib) => {
-    const rows = libraryRows(lib, { hasCover: () => true });
+  // Covers not known yet (null), or known for some albums and not others:
+  // fc.func makes a function that gives the same answer for the same key.
+  const coversArb = fc.option(fc.func(fc.boolean()), { nil: null });
+  fc.assert(fc.property(recordsArb, coversArb, (records, hasCover) => {
+    const lib = build(records);
+    const rows = libraryRows(lib, { hasCover });
     for (const [table, list] of Object.entries(rows)) {
       for (const row of list) assert.equal(row.length, COLUMNS[table].length, `${table} row has every column`);
     }
@@ -176,8 +180,13 @@ test('the SQL tables have one row per song and every key points at an existing r
 
     const trackCounts = new Map();
     for (const key of column('tracks', 'album_key')) trackCounts.set(key, (trackCounts.get(key) ?? 0) + 1);
-    for (const row of rows.albums) assert.equal(row[COLUMNS.albums.indexOf('track_count')], trackCounts.get(row[0]), 'albums.track_count counts its tracks');
-  });
+    const field = (row, name) => row[COLUMNS.albums.indexOf(name)];
+    for (const row of rows.albums) {
+      const key = field(row, 'album_key');
+      assert.equal(field(row, 'track_count'), trackCounts.get(key), 'albums.track_count counts its tracks');
+      assert.equal(field(row, 'has_cover'), hasCover ? Number(hasCover(key)) : null, 'albums.has_cover: 1, 0, or null when not known');
+    }
+  }));
 });
 
 // ------------------------------------------------------ identity and search

@@ -111,7 +111,8 @@ test('a path "Artist/Album/NN - Title.ext" gives back its artist, album, number 
   // from the title: "01 -a.flac" is read as "01 -" + "a". (So is
   // "01 ...Baby One More Time.mp3", the first dot lost; rare enough in files
   // without a title tag to leave alone, as changing it re-reads every file.)
-  const titleArb = nameArb.filter((t) => t === t.trim() && !t.includes('_') && !t.includes('.') && !/^[\d\-)]/.test(t));
+  // No "_" either: a file name's underscores are read as spaces.
+  const titleArb = nameArb.filter((t) => t === t.trim() && !t.includes('_') && !/^[\d\-).]/.test(t));
   const arb = fc.record({
     parents: fc.array(nameArb, { maxLength: 2 }),
     artist: nameArb,
