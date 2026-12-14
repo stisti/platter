@@ -247,6 +247,8 @@ class PlanTest(unittest.TestCase):
             (row,) = py.read_plan(path)
             self.assertEqual(row['album_artist'], 'Bruce Springsteen & The E Street Band')
             self.assertEqual(row['note'], 'tab\tfree "quotes"')
+            py.write_plan(path, [{**row, 'note': 'line\n# break'}, row])
+            self.assertEqual([r['note'] for r in py.read_plan(path)], ['line\n# break', row['note']])
             self.assertIsNone(py.validate_row(row))
             self.assertIn('original_date', py.validate_row({**row, 'original_date': '85'}))
             self.assertIn('release_group', py.validate_row({**row, 'release_group': 'nope'}))

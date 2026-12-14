@@ -143,6 +143,7 @@ class NamingTest(unittest.TestCase):
     def test_safe_name(self):
         self.assertEqual(pr.safe_name('AC/DC: Live?'), 'AC_DC_ Live_')
         self.assertEqual(pr.safe_name('Trailing dots...'), 'Trailing dots')
+        self.assertEqual(pr.safe_name('No-break space\xa0.'), 'No-break space')
         self.assertEqual(pr.safe_name('喜多郎'), '喜多郎')
         self.assertLessEqual(len(pr.safe_name('あ' * 100).encode()), 120)
 
@@ -595,6 +596,16 @@ class GnuDBTest(unittest.TestCase):
         self.assertEqual(entry['TTITLE1'], '404 Not Found')
         self.assertEqual(pr.parse_cddb_query(['210 Found', 'rock 12345678 The 500 / Best of', '.'])[0],
                          [('rock', '12345678', 'The 500 / Best of')])
+        self.assertEqual(pr.parse_cddb_query(['210 Found', 'rock 4e0b2a0c 400 Blows / Black Rabbit', '.'])[0],
+                         [('rock', '4e0b2a0c', '400 Blows / Black Rabbit')])
+
+    def test_only_a_newline_ends_a_line(self):
+        from unittest import mock
+        # U+0085 is what Windows-1252's "…" becomes when read as Latin-1.
+        answer = '210 rock 7a0a6f09 entry follows\r\nDTITLE=A / B\r\nTTITLE0=Wait\x85 for it\r\n.\r\n'
+        with mock.patch.object(pr, 'http_get', return_value=answer.encode()):
+            lines = pr.cddb('cddb read rock 7a0a6f09', 'hello')
+        self.assertEqual(pr.parse_xmcd(lines)['TTITLE0'], 'Wait\x85 for it')
 
     def test_client_name_is_descriptive(self):
         # https://gnudb.org/howtognudb.php: long descriptive name, "v" + version.

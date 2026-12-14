@@ -649,7 +649,12 @@ def cddb(cmd, hello):
     """Response lines of one CDDB command (proto 6: UTF-8)."""
     query = urllib.parse.urlencode({'cmd': cmd, 'hello': hello, 'proto': '6'})
     text = http_get(f'{GNUDB_URL}?{query}').decode('utf-8', errors='replace')
-    return text.splitlines()
+    # Only a newline ends a line: splitlines() would also cut a title at a form
+    # feed, U+0085 or U+2028, and drop the rest of it.
+    lines = text.split('\n')
+    if lines[-1] == '':
+        lines.pop()
+    return [line.removesuffix('\r') for line in lines]
 
 
 def cddb_query_command(toc):
@@ -663,16 +668,18 @@ def _refused(lines):
 
     GnuDB refuses a request it does not accept, query or read alike, with a
     "match" whose title is an error: "210 Found exact matches ..." followed by
-    "data 3509526 500 Unknown application / developer email ...".
+    "data 3509526 500 Unknown application / developer email ...". Its disc ID
+    is not one: a real one has 8 hex digits, and a real match may well start
+    like an error ("rock 4e0b2a0c 400 Blows / ...").
     """
     for line in lines[1:]:
         if line.strip() == '.':
             break
         if line.startswith('#') or re.match(r'[A-Z]+\d*=', line):   # xmcd entry lines
             continue
-        m = re.match(r'\S+ \S+ ([45]\d\d .*)', line)
-        if m:
-            return m.group(1).strip()
+        m = re.match(r'\S+ (\S+) ([45]\d\d .*)', line)
+        if m and not re.fullmatch(r'[0-9a-f]{8}', m.group(1)):
+            return m.group(2).strip()
     return None
 
 
@@ -958,14 +965,14 @@ def fetch_cover(release_id):
 # Files
 
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_UNTIDY_END = re.compile(r'[\s.]+$')      # blanks of any kind (also U+00A0, U+3000) and dots
 
 
 def safe_name(name, limit=120):
     """A file/folder name that FAT/exFAT/NTFS and ChromeOS all accept."""
-    name = _UNSAFE.sub('_', name).strip()
-    name = name.rstrip('. ') or '_'
+    name = _UNTIDY_END.sub('', _UNSAFE.sub('_', name).lstrip()) or '_'
     if len(name.encode()) > limit:
-        name = name.encode()[:limit].decode(errors='ignore').rstrip('. ') or '_'
+        name = _UNTIDY_END.sub('', name.encode()[:limit].decode(errors='ignore')) or '_'
     return name
 
 

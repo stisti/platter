@@ -67,7 +67,7 @@ PROTECTED_CODECS = ('drms', 'drmi', 'p608')
 # Stand-in tags written by rippers that could not identify a CD (as in app/js/tags.js).
 PLACEHOLDER_ARTIST = re.compile(r'^(unknown artist|tuntematon esittäjä|okänd artist|unbekannter interpret)$', re.I)
 PLACEHOLDER_ALBUM = re.compile(r'^(unknown album|tuntematon albumi|okänt album|unbekanntes album)(\s*\(.*\))?$', re.I)
-DISC_SUFFIX = re.compile(r'^(.*\S)\s*[\[(](?:disc|disk|cd)\s*\d+[\])]$', re.I)
+DISC_SUFFIX = re.compile(r'^(.*\S)\s*[\[(](?:disc|disk|cd)\s*\d+[\])]$', re.I | re.S)
 
 MP4_FREEFORM = '----:com.apple.iTunes:'
 MP4_NAMES = {'ORIGINALDATE': 'ORIGINALDATE', 'MUSICBRAINZ_RELEASEGROUPID': 'MusicBrainz Release Group Id'}
@@ -574,8 +574,11 @@ def write_plan(path, rows):
 
 def read_plan(path):
     with open(path, newline='') as f:
-        lines = [line for line in f if not line.startswith('#') and line.strip()]
-    rows = list(csv.DictReader(lines, delimiter='\t'))
+        lines = list(f)
+    # Only the comment block at the top: further down, a line starting with "#"
+    # may be part of a value with a line break in it (csv quotes those).
+    table = next((i for i, line in enumerate(lines) if not line.startswith('#') and line.strip()), len(lines))
+    rows = list(csv.DictReader(lines[table:], delimiter='\t'))
     for row in rows:
         missing = [k for k in ('apply', 'original_date', 'album_artist', 'album', 'release_group') if k not in row]
         if missing:
