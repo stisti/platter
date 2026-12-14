@@ -538,8 +538,8 @@ When adding or removing a file under `app/`, update the `ASSETS` list in
 The code is JavaScript, but `npm run typecheck` runs the TypeScript compiler
 over it as a checker: it reads the types from JSDoc comments (`@param`,
 `@typedef`, `@import`) and compiles nothing, so there is still no build step.
-It covers the modules listed in `tsconfig.json`, so far the pure ones
-(the tag readers, `library.js`, `scanner.js`, `sync.js`, `sqlrows.js`, …).
+It covers the modules listed in `tsconfig.json`: the pure ones (the tag
+readers, `library.js`, `scanner.js`, `sync.js`, `sqlrows.js`, …) and `equalizer.js`.
 To check another module, add it there and fix what `tsc` reports.
 
 The shared shapes are declared once: `TrackRecord` (what is stored per file)
