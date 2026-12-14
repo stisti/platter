@@ -12,8 +12,8 @@ def reference_checksums(samples, first, last):
     for m in range(1, n + 1):
         if lo <= m <= hi:
             p = samples[m - 1] * m
-            v1 = (v1 + (p & 0xffffffff)) & 0xffffffff
-            v2 = (v2 + (p & 0xffffffff) + (p >> 32)) & 0xffffffff
+            v1 = (v1 + (p & 0xFFFFFFFF)) & 0xFFFFFFFF
+            v2 = (v2 + (p & 0xFFFFFFFF) + (p >> 32)) & 0xFFFFFFFF
     return v1, v2
 
 

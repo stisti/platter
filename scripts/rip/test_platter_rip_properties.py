@@ -24,6 +24,7 @@ u32 = st.integers(0, 2**32 - 1)
 # --------------------------------------------------------------------------
 # Table of contents
 
+
 class TestTocProperties:
     @given(discs())
     def test_parse_toc_finds_the_audio_tracks_and_where_the_audio_ends(self, disc):
@@ -38,12 +39,13 @@ class TestTocProperties:
     def test_cddb_id_holds_the_track_count_and_the_playing_time(self, disc):
         _, toc = disc
         cddb = toc.cddb_id()
-        assert cddb & 0xff == len(toc.tracks)
-        assert cddb >> 8 & 0xffff == (toc.leadout + 150) // 75 - (toc.tracks[0][1] + 150) // 75
+        assert cddb & 0xFF == len(toc.tracks)
+        assert cddb >> 8 & 0xFFFF == (toc.leadout + 150) // 75 - (toc.tracks[0][1] + 150) // 75
 
 
 # --------------------------------------------------------------------------
 # AccurateRip
+
 
 class TestAccurateRipProperties:
     # A first or last track leaves out 5 sectors (2,940 samples) at its outer end;
@@ -53,8 +55,9 @@ class TestAccurateRipProperties:
     @example(np.ones(10 * SPS, np.uint32), True, True)
     @example(np.ones(10 * SPS - 1, np.uint32), True, True)
     def test_checksums_equal_the_definition(self, samples, first, last):
-        assert pr.accuraterip_checksums(samples, first, last) == \
-            reference_checksums([int(x) for x in samples], first, last)
+        assert pr.accuraterip_checksums(samples, first, last) == reference_checksums(
+            [int(x) for x in samples], first, last
+        )
 
     @given(st.data())
     def test_the_offset_search_finds_exactly_the_offsets_whose_checksum_is_wanted(self, data):
@@ -66,20 +69,22 @@ class TestAccurateRipProperties:
         def crc_at(k):
             s = base + k
             if s < 0 or s + length > len(raw):
-                return None                                # the track would stick out of what was read
-            return pr.accuraterip_checksums(raw[s:s + length], False, False)[0]
+                return None  # the track would stick out of what was read
+            return pr.accuraterip_checksums(raw[s : s + length], False, False)[0]
 
         crcs = {k: crc_at(k) for k in range(-search, search + 1)}
         wanted = {crcs[k] for k in data.draw(st.lists(st.sampled_from(list(crcs))), 'pressed at')}
         wanted |= set(data.draw(st.lists(u32), 'other pressings'))
         wanted.discard(None)
-        assert pr.find_offset_candidates(raw, base, length, wanted, search) == \
-            [k for k, crc in crcs.items() if crc in wanted]
+        assert pr.find_offset_candidates(raw, base, length, wanted, search) == [
+            k for k, crc in crcs.items() if crc in wanted
+        ]
 
     @given(st.lists(st.lists(st.tuples(st.integers(0, 255), u32, u32), max_size=99)))
     def test_dbar_files_read_back(self, pressings):
-        data = b''.join(struct.pack('<B3I', len(p), 1, 2, 3)
-                        + b''.join(struct.pack('<BII', *t) for t in p) for p in pressings)
+        data = b''.join(
+            struct.pack('<B3I', len(p), 1, 2, 3) + b''.join(struct.pack('<BII', *t) for t in p) for p in pressings
+        )
         assert pr.parse_accuraterip(data) == [[(conf, crc) for conf, crc, _ in p] for p in pressings]
 
 
@@ -91,7 +96,7 @@ class TestAccurateRipProperties:
 small_discs = st.lists(st.integers(4, 80), min_size=1, max_size=3).map(toc_of_lengths)
 
 
-offsets = st.integers(-3 * SPS, 3 * SPS)    # real drives: a few hundred samples, either way
+offsets = st.integers(-3 * SPS, 3 * SPS)  # real drives: a few hundred samples, either way
 
 
 def what_the_track_holds(toc, i, offset):
@@ -123,8 +128,8 @@ class SpoilingDrive(FakeDrive):
         if fault == 'failure':
             raise pr.ScsiError('read failed')
         at = self.data.draw(st.integers(0, count - 1)) * pr.SECTOR
-        noise = struct.pack('<I', 0x80000000 + self.spoiled) * (pr.SECTOR // 4)   # never the disc's own data
-        return good[:at] + noise + good[at + pr.SECTOR:]
+        noise = struct.pack('<I', 0x80000000 + self.spoiled) * (pr.SECTOR // 4)  # never the disc's own data
+        return good[:at] + noise + good[at + pr.SECTOR :]
 
 
 class TestReaderProperties:
@@ -144,7 +149,7 @@ class TestReaderProperties:
         clock = Clock()
         drive = SpoilingDrive(toc.leadout, data, clock, step, scratched)
         reader = pr.Reader(drive, toc, offset, patience=patience, clock=clock)
-        reader.flush_cache = lambda near: None              # the fake has no cache
+        reader.flush_cache = lambda near: None  # the fake has no cache
         with mock.patch.object(pr.time, 'sleep'):
             raw, window = reader.read_track(i)
             verified = reader.verify_track(i, raw, window, log=lambda msg: None)
@@ -188,15 +193,17 @@ folder_names = tricky.map(pr.safe_name)
 
 
 class TestBackupProperties:
-    @given(st.lists(st.lists(parts, max_size=4), min_size=1, max_size=4),
-           st.lists(folder_names, min_size=1, max_size=3), st.lists(folder_names, min_size=1, max_size=3))
+    @given(
+        st.lists(st.lists(parts, max_size=4), min_size=1, max_size=4),
+        st.lists(folder_names, min_size=1, max_size=3),
+        st.lists(folder_names, min_size=1, max_size=3),
+    )
     def test_each_word_stays_one_argument_with_only_its_placeholders_filled_in(self, words, dest, inside):
         dest = '/' + '/'.join(dest)
         folder = os.path.join(dest, *inside)
-        filled = {'%s': folder, '%r': os.path.relpath(folder, dest), '%%': '%'}   # other "%x" stay as they are
+        filled = {'%s': folder, '%r': os.path.relpath(folder, dest), '%%': '%'}  # other "%x" stay as they are
         command = shlex.join(''.join(word) for word in words)
-        assert pr.backup_argv(command, folder, dest) == \
-            [''.join(filled.get(p, p) for p in word) for word in words]
+        assert pr.backup_argv(command, folder, dest) == [''.join(filled.get(p, p) for p in word) for word in words]
 
 
 # --------------------------------------------------------------------------
@@ -211,17 +218,26 @@ def xmcd_escape(value):
     return value.replace('\\', '\\\\').replace('\n', '\\n').replace('\t', '\\t')
 
 
-CDDB_CATEGORIES = ['blues', 'classical', 'country', 'data', 'folk', 'jazz', 'misc', 'newage', 'reggae',
-                   'rock', 'soundtrack']
+CDDB_CATEGORIES = [
+    'blues',
+    'classical',
+    'country',
+    'data',
+    'folk',
+    'jazz',
+    'misc',
+    'newage',
+    'reggae',
+    'rock',
+    'soundtrack',
+]
 one_line = st.text(st.characters(exclude_categories=['Cs', 'Cc', 'Zl', 'Zp']), min_size=1).map(str.strip).filter(bool)
 # "Artist / Album", as a match lists it. Some artists start like a status code: "400 Blows".
-cddb_titles = st.builds('{} / {}'.format, one_line | st.from_regex(r'[1-9]\d\d [A-Z][a-z]+', fullmatch=True),
-                        one_line)
+cddb_titles = st.builds('{} / {}'.format, one_line | st.from_regex(r'[1-9]\d\d [A-Z][a-z]+', fullmatch=True), one_line)
 
 
 class TestGnuDBProperties:
-    @given(xmcd_values, st.lists(xmcd_values, min_size=1, max_size=12), st.sampled_from(['\n', '\r\n']),
-           st.data())
+    @given(xmcd_values, st.lists(xmcd_values, min_size=1, max_size=12), st.sampled_from(['\n', '\r\n']), st.data())
     def test_an_entry_read_from_gnudb_has_the_titles_it_was_sent(self, dtitle, titles, newline, data):
         values = {'DTITLE': dtitle, **{f'TTITLE{i}': t for i, t in enumerate(titles)}}
         lines = ["210 rock 7a0a6f09 CD database entry follows (until terminating `.')", '# xmcd', '#']
@@ -235,10 +251,12 @@ class TestGnuDBProperties:
             entry = pr.parse_xmcd(pr.cddb('cddb read rock 7a0a6f09', 'hello'))
         assert {k: entry.get(k) for k in values} == values
 
-    @given(st.lists(st.tuples(st.sampled_from(CDDB_CATEGORIES), u32.map('{:08x}'.format), cddb_titles),
-                    min_size=1, max_size=5))
+    @given(
+        st.lists(
+            st.tuples(st.sampled_from(CDDB_CATEGORIES), u32.map('{:08x}'.format), cddb_titles), min_size=1, max_size=5
+        )
+    )
     def test_matches_are_matches_whatever_their_titles(self, matches):
-        lines = ['210 Found exact matches, list follows (until terminating `.\')']
+        lines = ["210 Found exact matches, list follows (until terminating `.')"]
         lines += [f'{cat} {discid} {title}' for cat, discid, title in matches] + ['.']
         assert pr.parse_cddb_query(lines) == (matches, [])
-

@@ -53,44 +53,61 @@ import mutagen.flac
 import numpy as np
 import soundfile
 
-SECTOR = 2352                 # bytes of audio per CD sector
-SAMPLES_PER_SECTOR = 588      # stereo 16-bit samples per sector
-CHUNK = 26                    # sectors per READ CD (61 KB, under the 64 KB limit)
-CHUNK_ATTEMPTS = 3            # tries per chunk before going sector by sector
-REREAD_ROUNDS = 10            # most rounds of re-reading chunks that differ
-MIN_TRACK_BUDGET = 120        # seconds; a track may take max(this, its length) × --patience
+SECTOR = 2352  # bytes of audio per CD sector
+SAMPLES_PER_SECTOR = 588  # stereo 16-bit samples per sector
+CHUNK = 26  # sectors per READ CD (61 KB, under the 64 KB limit)
+CHUNK_ATTEMPTS = 3  # tries per chunk before going sector by sector
+REREAD_ROUNDS = 10  # most rounds of re-reading chunks that differ
+MIN_TRACK_BUDGET = 120  # seconds; a track may take max(this, its length) × --patience
 # MusicBrainz wants "Application/version ( contact-url )" so it can reach the maintainers
 # (https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting). Same name as GNUDB_CLIENT.
 USER_AGENT = 'PlatterCDRipper/1.0.0 ( https://github.com/stisti/platter )'
 MUSIC_DIR_ENV = 'PLATTER_MUSIC_DIR'
-STAGING_ROOT = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
-                            'platter-rip')
+STAGING_ROOT = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'platter-rip')
 CONFIG_PATH = os.path.expanduser('~/.config/platter-rip.json')
 
 
 # --------------------------------------------------------------------------
 # SCSI pass-through over /dev/bsg (SG_IO v4)
 
+
 class SgIoV4(ctypes.Structure):
     """struct sg_io_v4 from <linux/bsg.h>."""
+
     _fields_ = [
-        ('guard', ctypes.c_int32), ('protocol', ctypes.c_uint32),
-        ('subprotocol', ctypes.c_uint32), ('request_len', ctypes.c_uint32),
-        ('request', ctypes.c_uint64), ('request_tag', ctypes.c_uint64),
-        ('request_attr', ctypes.c_uint32), ('request_priority', ctypes.c_uint32),
-        ('request_extra', ctypes.c_uint32), ('max_response_len', ctypes.c_uint32),
+        ('guard', ctypes.c_int32),
+        ('protocol', ctypes.c_uint32),
+        ('subprotocol', ctypes.c_uint32),
+        ('request_len', ctypes.c_uint32),
+        ('request', ctypes.c_uint64),
+        ('request_tag', ctypes.c_uint64),
+        ('request_attr', ctypes.c_uint32),
+        ('request_priority', ctypes.c_uint32),
+        ('request_extra', ctypes.c_uint32),
+        ('max_response_len', ctypes.c_uint32),
         ('response', ctypes.c_uint64),
-        ('dout_iovec_count', ctypes.c_uint32), ('dout_xfer_len', ctypes.c_uint32),
-        ('din_iovec_count', ctypes.c_uint32), ('din_xfer_len', ctypes.c_uint32),
-        ('dout_xferp', ctypes.c_uint64), ('din_xferp', ctypes.c_uint64),
-        ('timeout', ctypes.c_uint32), ('flags', ctypes.c_uint32),
-        ('usr_ptr', ctypes.c_uint64), ('spare_in', ctypes.c_uint32),
-        ('driver_status', ctypes.c_uint32), ('transport_status', ctypes.c_uint32),
-        ('device_status', ctypes.c_uint32), ('retry_delay', ctypes.c_uint32),
-        ('info', ctypes.c_uint32), ('duration', ctypes.c_uint32),
-        ('response_len', ctypes.c_uint32), ('din_resid', ctypes.c_int32),
-        ('dout_resid', ctypes.c_int32), ('generated_tag', ctypes.c_uint64),
-        ('spare_out', ctypes.c_uint32), ('padding', ctypes.c_uint32),
+        ('dout_iovec_count', ctypes.c_uint32),
+        ('dout_xfer_len', ctypes.c_uint32),
+        ('din_iovec_count', ctypes.c_uint32),
+        ('din_xfer_len', ctypes.c_uint32),
+        ('dout_xferp', ctypes.c_uint64),
+        ('din_xferp', ctypes.c_uint64),
+        ('timeout', ctypes.c_uint32),
+        ('flags', ctypes.c_uint32),
+        ('usr_ptr', ctypes.c_uint64),
+        ('spare_in', ctypes.c_uint32),
+        ('driver_status', ctypes.c_uint32),
+        ('transport_status', ctypes.c_uint32),
+        ('device_status', ctypes.c_uint32),
+        ('retry_delay', ctypes.c_uint32),
+        ('info', ctypes.c_uint32),
+        ('duration', ctypes.c_uint32),
+        ('response_len', ctypes.c_uint32),
+        ('din_resid', ctypes.c_int32),
+        ('dout_resid', ctypes.c_int32),
+        ('generated_tag', ctypes.c_uint64),
+        ('spare_out', ctypes.c_uint32),
+        ('padding', ctypes.c_uint32),
     ]
 
 
@@ -100,10 +117,10 @@ SG_IO = 0x2285
 class ScsiError(Exception):
     def __init__(self, what, status=0, sense=b''):
         self.sense_key = self.asc = self.ascq = None
-        if len(sense) >= 14 and (sense[0] & 0x7f) in (0x70, 0x71):
-            self.sense_key, self.asc, self.ascq = sense[2] & 0x0f, sense[12], sense[13]
-        elif len(sense) >= 4 and (sense[0] & 0x7f) in (0x72, 0x73):
-            self.sense_key, self.asc, self.ascq = sense[1] & 0x0f, sense[2], sense[3]
+        if len(sense) >= 14 and (sense[0] & 0x7F) in (0x70, 0x71):
+            self.sense_key, self.asc, self.ascq = sense[2] & 0x0F, sense[12], sense[13]
+        elif len(sense) >= 4 and (sense[0] & 0x7F) in (0x72, 0x73):
+            self.sense_key, self.asc, self.ascq = sense[1] & 0x0F, sense[2], sense[3]
         detail = ''
         if self.sense_key is not None:
             detail = f' (sense {self.sense_key:x}/{self.asc:02x}/{self.ascq:02x})'
@@ -111,7 +128,7 @@ class ScsiError(Exception):
 
     @property
     def no_medium(self):
-        return self.asc == 0x3a
+        return self.asc == 0x3A
 
     @property
     def becoming_ready(self):
@@ -130,17 +147,24 @@ class Drive:
         cdb_buf = ctypes.create_string_buffer(bytes(cdb), len(cdb))
         sense = ctypes.create_string_buffer(32)
         data = ctypes.create_string_buffer(max(length, 1))
-        hdr = SgIoV4(guard=ord('Q'), request_len=len(cdb),
-                     request=ctypes.addressof(cdb_buf),
-                     max_response_len=len(sense), response=ctypes.addressof(sense),
-                     din_xfer_len=length,
-                     din_xferp=ctypes.addressof(data) if length else 0,
-                     timeout=timeout)
+        hdr = SgIoV4(
+            guard=ord('Q'),
+            request_len=len(cdb),
+            request=ctypes.addressof(cdb_buf),
+            max_response_len=len(sense),
+            response=ctypes.addressof(sense),
+            din_xfer_len=length,
+            din_xferp=ctypes.addressof(data) if length else 0,
+            timeout=timeout,
+        )
         fcntl.ioctl(self.fd, SG_IO, hdr)
         if hdr.device_status or hdr.transport_status or hdr.driver_status:
-            raise ScsiError(f'command {cdb[0]:02x}', hdr.device_status or hdr.transport_status
-                            or hdr.driver_status, sense.raw[:hdr.response_len])
-        return data.raw[:length - max(hdr.din_resid, 0)]
+            raise ScsiError(
+                f'command {cdb[0]:02x}',
+                hdr.device_status or hdr.transport_status or hdr.driver_status,
+                sense.raw[: hdr.response_len],
+            )
+        return data.raw[: length - max(hdr.din_resid, 0)]
 
     def test_unit_ready(self):
         self.command([0x00, 0, 0, 0, 0, 0])
@@ -164,18 +188,18 @@ class Drive:
 
     def set_max_speed(self):
         try:
-            self.command([0xbb, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0])
+            self.command([0xBB, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0])
         except ScsiError:
             pass  # optional; some drives refuse it
 
     def read_cd(self, lba, count):
         """`count` raw CD-DA sectors from `lba`, as bytes."""
-        cdb = [0xbe, 0x04, *lba.to_bytes(4, 'big'), *count.to_bytes(3, 'big'), 0x10, 0, 0]
+        cdb = [0xBE, 0x04, *lba.to_bytes(4, 'big'), *count.to_bytes(3, 'big'), 0x10, 0, 0]
         return self.command(cdb, count * SECTOR)
 
     def eject(self):
         try:
-            self.command([0x1b, 0, 0, 0, 0x02, 0])
+            self.command([0x1B, 0, 0, 0, 0x02, 0])
         except ScsiError:
             pass
 
@@ -186,7 +210,7 @@ def find_drives():
     for sysdir in sorted(glob.glob('/sys/class/bsg/*')):
         try:
             with open(os.path.join(sysdir, 'device', 'type')) as f:
-                if f.read().strip() != '5':   # 5 = CD/DVD
+                if f.read().strip() != '5':  # 5 = CD/DVD
                     continue
             vendor = open(os.path.join(sysdir, 'device', 'vendor')).read().strip()
             model = open(os.path.join(sysdir, 'device', 'model')).read().strip()
@@ -207,12 +231,13 @@ def open_drive(path):
 # --------------------------------------------------------------------------
 # Table of contents and disc IDs
 
+
 class Toc:
     """Audio tracks of a disc: numbers, start LBAs and the audio lead-out."""
 
     def __init__(self, tracks, leadout, data_tracks=(), preemphasis=()):
-        self.tracks = tracks              # [(number, start lba)], audio only
-        self.leadout = leadout            # lba where the audio ends
+        self.tracks = tracks  # [(number, start lba)], audio only
+        self.leadout = leadout  # lba where the audio ends
         self.data_tracks = list(data_tracks)
         self.preemphasis = list(preemphasis)
 
@@ -239,22 +264,23 @@ class Toc:
         return base64.b64encode(h.digest(), b'._').decode().replace('=', '-')
 
     def musicbrainz_toc(self):
-        return ' '.join(str(x) for x in
-                        [self.first, self.last, self.leadout + 150]
-                        + [lba + 150 for _, lba in self.tracks])
+        return ' '.join(
+            str(x) for x in [self.first, self.last, self.leadout + 150] + [lba + 150 for _, lba in self.tracks]
+        )
 
     def musicbrainz_submit_url(self):
         """Page where a MusicBrainz user attaches this disc ID to a release (or adds one)."""
-        return ('https://musicbrainz.org/cdtoc/attach?'
-                + urllib.parse.urlencode({'id': self.musicbrainz_id(), 'tracks': len(self.tracks),
-                                          'toc': self.musicbrainz_toc()}))
+        return 'https://musicbrainz.org/cdtoc/attach?' + urllib.parse.urlencode(
+            {'id': self.musicbrainz_id(), 'tracks': len(self.tracks), 'toc': self.musicbrainz_toc()}
+        )
 
     def cddb_id(self):
         def digit_sum(n):
             return sum(int(c) for c in str(n))
+
         n = sum(digit_sum((lba + 150) // 75) for _, lba in self.tracks)
         total = (self.leadout + 150) // 75 - (self.tracks[0][1] + 150) // 75
-        return ((n % 0xff) << 24) | (total << 8) | len(self.tracks)
+        return ((n % 0xFF) << 24) | (total << 8) | len(self.tracks)
 
     def accuraterip_ids(self):
         id1 = id2 = 0
@@ -263,27 +289,29 @@ class Toc:
             id2 += max(lba, 1) * i
         id1 += self.leadout
         id2 += self.leadout * (len(self.tracks) + 1)
-        return id1 & 0xffffffff, id2 & 0xffffffff, self.cddb_id()
+        return id1 & 0xFFFFFFFF, id2 & 0xFFFFFFFF, self.cddb_id()
 
     def accuraterip_url(self):
         id1, id2, cddb = self.accuraterip_ids()
-        return ('http://www.accuraterip.com/accuraterip/'
-                f'{id1 & 0xf:x}/{id1 >> 4 & 0xf:x}/{id1 >> 8 & 0xf:x}/'
-                f'dBAR-{len(self.tracks):03d}-{id1:08x}-{id2:08x}-{cddb:08x}.bin')
+        return (
+            'http://www.accuraterip.com/accuraterip/'
+            f'{id1 & 0xF:x}/{id1 >> 4 & 0xF:x}/{id1 >> 8 & 0xF:x}/'
+            f'dBAR-{len(self.tracks):03d}-{id1:08x}-{id2:08x}-{cddb:08x}.bin'
+        )
 
 
 def parse_toc(data):
     """READ TOC format 0 (LBA addresses) -> Toc."""
     entries = []
     for off in range(4, len(data) - 7, 8):
-        control = data[off + 1] & 0x0f
+        control = data[off + 1] & 0x0F
         number = data[off + 2]
-        lba = struct.unpack('>i', data[off + 4:off + 8])[0]
+        lba = struct.unpack('>i', data[off + 4 : off + 8])[0]
         entries.append((number, control, lba))
-    leadout = next(lba for n, _, lba in entries if n == 0xaa)
-    tracks = [(n, lba) for n, c, lba in entries if n != 0xaa and not c & 0x04]
-    data_tracks = [(n, lba) for n, c, lba in entries if n != 0xaa and c & 0x04]
-    preemphasis = [n for n, c, _ in entries if n != 0xaa and not c & 0x04 and c & 0x01]
+    leadout = next(lba for n, _, lba in entries if n == 0xAA)
+    tracks = [(n, lba) for n, c, lba in entries if n != 0xAA and not c & 0x04]
+    data_tracks = [(n, lba) for n, c, lba in entries if n != 0xAA and c & 0x04]
+    preemphasis = [n for n, c, _ in entries if n != 0xAA and not c & 0x04 and c & 0x01]
     if not tracks:
         raise SystemExit('This disc has no audio tracks.')
     # Enhanced CD (CD Extra): the data session sits after the audio, with
@@ -297,18 +325,19 @@ def parse_toc(data):
 # --------------------------------------------------------------------------
 # AccurateRip
 
+
 def accuraterip_checksums(pcm, first, last):
     """(v1, v2) AccurateRip CRCs of one track's PCM (bytes or uint32 array)."""
     samples = np.frombuffer(pcm, dtype='<u4') if not isinstance(pcm, np.ndarray) else pcm
     n = len(samples)
-    lo = 5 * SAMPLES_PER_SECTOR if first else 1         # multipliers, 1-based, inclusive
+    lo = 5 * SAMPLES_PER_SECTOR if first else 1  # multipliers, 1-based, inclusive
     hi = n - 5 * SAMPLES_PER_SECTOR if last else n
     if hi < lo:
         return 0, 0
     mult = np.arange(lo, hi + 1, dtype=np.uint64)
-    products = samples[lo - 1:hi].astype(np.uint64) * mult
-    v1 = int(np.sum(products & 0xffffffff, dtype=np.uint64)) & 0xffffffff
-    v2 = (v1 + int(np.sum(products >> 32, dtype=np.uint64))) & 0xffffffff
+    products = samples[lo - 1 : hi].astype(np.uint64) * mult
+    v1 = int(np.sum(products & 0xFFFFFFFF, dtype=np.uint64)) & 0xFFFFFFFF
+    v2 = (v1 + int(np.sum(products >> 32, dtype=np.uint64))) & 0xFFFFFFFF
     return v1, v2
 
 
@@ -368,7 +397,7 @@ def find_offset_candidates(raw, base, length, wanted, search):
             continue
         a = int(p1[s + length] - p1[s])
         b = int(p0[s + length] - p0[s])
-        crc = (a - s * b) & 0xffffffff
+        crc = (a - s * b) & 0xFFFFFFFF
         if crc in wanted:
             found.append(k)
     return found
@@ -376,6 +405,7 @@ def find_offset_candidates(raw, base, length, wanted, search):
 
 # --------------------------------------------------------------------------
 # Reading audio
+
 
 class Reader:
     """Reads offset-corrected PCM, re-reading where reads disagree.
@@ -390,12 +420,12 @@ class Reader:
     def __init__(self, drive, toc, offset, patience=1.0, clock=time.monotonic):
         self.drive = drive
         self.toc = toc
-        self.offset = offset          # samples, AccurateRip convention
-        self.disc_end = toc.leadout   # can't read past the audio lead-out
+        self.offset = offset  # samples, AccurateRip convention
+        self.disc_end = toc.leadout  # can't read past the audio lead-out
         self.unreadable = 0
         self.patience = patience
         self.clock = clock
-        self.deadline = None          # clock() value after which a track gives up
+        self.deadline = None  # clock() value after which a track gives up
 
     def track_budget(self, i):
         """Seconds a track may take, or None for no limit."""
@@ -465,7 +495,7 @@ class Reader:
     def track_pcm(self, i, raw, window):
         start, end = self.toc.span(i)
         skip = window[2]
-        return raw[skip:skip + (end - start) * SECTOR]
+        return raw[skip : skip + (end - start) * SECTOR]
 
     def flush_cache(self, near):
         """Read somewhere far away so the next read comes from the disc, not the cache."""
@@ -496,10 +526,10 @@ class Reader:
             return Verified(raw, 0, n_chunks, True)
         a = bytearray(raw)
         b = self.raw_sectors(first, count, progress)
-        pending = {}                  # byte offset of a chunk -> reads of it seen so far
+        pending = {}  # byte offset of a chunk -> reads of it seen so far
         for c in range(0, count * SECTOR, chunk_bytes):
-            if a[c:c + chunk_bytes] != b[c:c + chunk_bytes]:
-                pending[c] = [bytes(a[c:c + chunk_bytes]), bytes(b[c:c + chunk_bytes])]
+            if a[c : c + chunk_bytes] != b[c : c + chunk_bytes]:
+                pending[c] = [bytes(a[c : c + chunk_bytes]), bytes(b[c : c + chunk_bytes])]
         differing = len(pending)
         if differing:
             log(f'    {differing} of {n_chunks} chunk(s) differed between reads; re-reading them')
@@ -513,7 +543,7 @@ class Reader:
                 again = self.raw_sectors(first + c // SECTOR, min(CHUNK, count - c // SECTOR))
                 seen = pending[c]
                 if again in seen:
-                    a[c:c + len(again)] = again
+                    a[c : c + len(again)] = again
                     del pending[c]
                 else:
                     seen.append(again)
@@ -521,12 +551,14 @@ class Reader:
                 log(f'    round {round_}: {len(pending)} chunk(s) not settled yet')
         gave_up = bool(pending) and self.out_of_time()
         for c, seen in pending.items():
-            best = max(seen, key=seen.count)        # max() keeps the first on a tie
-            a[c:c + len(best)] = best
+            best = max(seen, key=seen.count)  # max() keeps the first on a tie
+            a[c : c + len(best)] = best
         if differing:
-            log(f'    {differing} chunk(s) differed between reads'
+            log(
+                f'    {differing} chunk(s) differed between reads'
                 + (f', {len(pending)} could not be settled' if pending else ', all settled')
-                + (' (out of time)' if gave_up else ''))
+                + (' (out of time)' if gave_up else '')
+            )
         return Verified(bytes(a), differing, len(pending), gave_up)
 
 
@@ -535,9 +567,9 @@ class Verified:
 
     def __init__(self, raw, differing, uncertain, gave_up):
         self.raw = raw
-        self.differing = differing    # chunks whose first two reads differed
-        self.uncertain = uncertain    # chunks no two reads agreed on
-        self.gave_up = gave_up        # the track ran out of time
+        self.differing = differing  # chunks whose first two reads differed
+        self.uncertain = uncertain  # chunks no two reads agreed on
+        self.gave_up = gave_up  # the track ran out of time
 
 
 # --------------------------------------------------------------------------
@@ -547,15 +579,14 @@ _last_mb_request = 0.0
 
 
 def http_get(url, accept=None):
-    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT,
-                                               **({'Accept': accept} if accept else {})})
+    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, **({'Accept': accept} if accept else {})})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return resp.read()
 
 
 def musicbrainz(path, **params):
     global _last_mb_request
-    wait = 1.1 - (time.time() - _last_mb_request)   # MusicBrainz allows 1 request/s
+    wait = 1.1 - (time.time() - _last_mb_request)  # MusicBrainz allows 1 request/s
     if wait > 0:
         time.sleep(wait)
     _last_mb_request = time.time()
@@ -568,9 +599,9 @@ class Unavailable(Exception):
     """A disc database could not be reached, or kept saying it is busy."""
 
 
-MB_RETRY_WAITS = (5, 15, 30, 60)   # seconds before each retry while MusicBrainz is busy
+MB_RETRY_WAITS = (5, 15, 30, 60)  # seconds before each retry while MusicBrainz is busy
 GNUDB_RETRY_WAITS = (5, 15)
-RETRY_AFTER_MAX = 120              # longest Retry-After we honour
+RETRY_AFTER_MAX = 120  # longest Retry-After we honour
 
 
 def _retrying(name, request, waits, log):
@@ -591,7 +622,7 @@ def _retrying(name, request, waits, log):
                 asked = float((e.headers or {}).get('Retry-After') or 0)
             except ValueError:
                 asked = 0
-        except (urllib.error.URLError, OSError) as e:   # unreachable, timed out
+        except (urllib.error.URLError, OSError) as e:  # unreachable, timed out
             problem, asked = str(getattr(e, 'reason', None) or e), 0
         if attempt == len(waits):
             raise Unavailable(f'{problem}; tried {attempt + 1} times')
@@ -607,14 +638,19 @@ def lookup_releases(toc, log=print, waits=MB_RETRY_WAITS):
     releases may well be another disc (see has_disc). [] when it knows
     neither; Unavailable when it cannot say.
     """
+
     def request():
         try:
-            return musicbrainz(f'discid/{toc.musicbrainz_id()}', toc=toc.musicbrainz_toc(),
-                               inc='artist-credits recordings release-groups labels genres')
+            return musicbrainz(
+                f'discid/{toc.musicbrainz_id()}',
+                toc=toc.musicbrainz_toc(),
+                inc='artist-credits recordings release-groups labels genres',
+            )
         except urllib.error.HTTPError as e:
-            if e.code in (400, 404):    # 400: MusicBrainz finds the TOC invalid
+            if e.code in (400, 404):  # 400: MusicBrainz finds the TOC invalid
                 return {}
             raise
+
     try:
         return _retrying('MusicBrainz', request, waits, log).get('releases', [])
     except urllib.error.HTTPError as e:
@@ -659,8 +695,7 @@ def cddb(cmd, hello):
 
 def cddb_query_command(toc):
     offsets = ' '.join(str(lba + 150) for _, lba in toc.tracks)
-    return (f'cddb query {toc.cddb_id():08x} {len(toc.tracks)} {offsets} '
-            f'{(toc.leadout + 150) // 75}')
+    return f'cddb query {toc.cddb_id():08x} {len(toc.tracks)} {offsets} {(toc.leadout + 150) // 75}'
 
 
 def _refused(lines):
@@ -675,7 +710,7 @@ def _refused(lines):
     for line in lines[1:]:
         if line.strip() == '.':
             break
-        if line.startswith('#') or re.match(r'[A-Z]+\d*=', line):   # xmcd entry lines
+        if line.startswith('#') or re.match(r'[A-Z]+\d*=', line):  # xmcd entry lines
             continue
         m = re.match(r'\S+ (\S+) ([45]\d\d .*)', line)
         if m and not re.fullmatch(r'[0-9a-f]{8}', m.group(1)):
@@ -748,12 +783,13 @@ def xmcd_release(entry, cat, discid, toc):
         text = entry.get(f'TTITLE{i}', '').strip()
         # "Artist / Title" only on a various-artists disc; elsewhere ' / ' is part of the title
         t_artist, t_title = _split_artist(text) if various else ('', text)
-        tracks.append({'title': t_title,
-                       **({'artist-credit': [{'name': t_artist}]} if t_artist else {})})
+        tracks.append({'title': t_title, **({'artist-credit': [{'name': t_artist}]} if t_artist else {})})
     year = entry.get('DYEAR', '').strip()
     genre = entry.get('DGENRE', '').strip()
     return {
-        'id': f'gnudb:{cat}/{discid}', 'source': 'GnuDB', 'title': title,
+        'id': f'gnudb:{cat}/{discid}',
+        'source': 'GnuDB',
+        'title': title,
         'artist-credit': [{'name': artist}],
         **({'date': year} if year.isdigit() else {}),
         **({'genres': [{'name': genre, 'count': 1}]} if genre else {}),
@@ -768,18 +804,14 @@ def lookup_gnudb(toc, log=print, waits=GNUDB_RETRY_WAITS, hello=None):
     Raises Unavailable when GnuDB cannot say, or `hello` is None (no email set).
     """
     if hello is None:
-        raise Unavailable(f'not set up: it needs your email address, as "gnudb_email" in '
-                          f'{CONFIG_PATH}')
+        raise Unavailable(f'not set up: it needs your email address, as "gnudb_email" in {CONFIG_PATH}')
     try:
-        exact, inexact = parse_cddb_query(
-            _retrying('GnuDB', lambda: cddb(cddb_query_command(toc), hello), waits, log))
+        exact, inexact = parse_cddb_query(_retrying('GnuDB', lambda: cddb(cddb_query_command(toc), hello), waits, log))
         if inexact and not exact:
-            log('GnuDB has only similar discs, not this one: '
-                + '; '.join(title for _, _, title in inexact[:5]))
+            log('GnuDB has only similar discs, not this one: ' + '; '.join(title for _, _, title in inexact[:5]))
         releases = []
         for cat, discid, _ in exact:
-            entry = parse_xmcd(
-                _retrying('GnuDB', lambda: cddb(f'cddb read {cat} {discid}', hello), waits, log))
+            entry = parse_xmcd(_retrying('GnuDB', lambda: cddb(f'cddb read {cat} {discid}', hello), waits, log))
             releases.append(xmcd_release(entry, cat, discid, toc))
         return releases
     except urllib.error.HTTPError as e:
@@ -788,8 +820,7 @@ def lookup_gnudb(toc, log=print, waits=GNUDB_RETRY_WAITS, hello=None):
 
 def has_disc(release, toc):
     """Whether this disc's MusicBrainz ID is attached to one of the release's discs."""
-    return any(d.get('id') == toc.musicbrainz_id()
-               for m in release.get('media', []) for d in m.get('discs', []))
+    return any(d.get('id') == toc.musicbrainz_id() for m in release.get('media', []) for d in m.get('discs', []))
 
 
 def find_releases(toc, log, unknown_ok=False, mb=lookup_releases, gnudb=lookup_gnudb):
@@ -811,11 +842,12 @@ def find_releases(toc, log, unknown_ok=False, mb=lookup_releases, gnudb=lookup_g
     if len(similar) < len(releases):
         return releases
     if similar:
-        log(f'MusicBrainz does not know this disc; {len(similar)} release(s) have similar '
-            'track timings but may be another disc. Asking GnuDB...')
+        log(
+            f'MusicBrainz does not know this disc; {len(similar)} release(s) have similar '
+            'track timings but may be another disc. Asking GnuDB...'
+        )
     else:
-        log('Asking GnuDB instead...' if mb_problem else
-            'MusicBrainz does not know this disc; asking GnuDB...')
+        log('Asking GnuDB instead...' if mb_problem else 'MusicBrainz does not know this disc; asking GnuDB...')
     try:
         releases, gnudb_problem = gnudb(toc, log), None
     except Unavailable as e:
@@ -823,15 +855,15 @@ def find_releases(toc, log, unknown_ok=False, mb=lookup_releases, gnudb=lookup_g
         log(f'GnuDB is unavailable ({e}).')
     if releases:
         if mb_problem:
-            log('Using GnuDB, so no cover art and no MusicBrainz IDs. '
-                'Rip again when MusicBrainz is back to get those.')
+            log('Using GnuDB, so no cover art and no MusicBrainz IDs. Rip again when MusicBrainz is back to get those.')
         return releases + similar
     if mb_problem and not unknown_ok:
         raise SystemExit(
             'Not ripping: MusicBrainz is unavailable and GnuDB '
             + ('is unavailable too' if gnudb_problem else 'does not know this disc')
             + ', so the album would be "Unknown". Try again in a while, or give --artist '
-              'and --album to rip it with numbered tracks anyway.')
+            'and --album to rip it with numbered tracks anyway.'
+        )
     if not gnudb_problem:
         log('GnuDB does not know this disc either.')
     return similar
@@ -844,8 +876,11 @@ def pick_release(releases, pick=None, own_tags=False):
     if own_tags:
         return None
     if pick:
-        release = (releases[int(pick) - 1] if pick.isdigit() and 0 < int(pick) <= len(releases)
-                   else next((r for r in releases if r['id'] == pick), None))
+        release = (
+            releases[int(pick) - 1]
+            if pick.isdigit() and 0 < int(pick) <= len(releases)
+            else next((r for r in releases if r['id'] == pick), None)
+        )
         if release is None:
             raise SystemExit(f'--release {pick} is not one of the releases listed.')
         return release
@@ -853,8 +888,7 @@ def pick_release(releases, pick=None, own_tags=False):
 
 
 def credit_name(credits):
-    return ''.join(c.get('name', c.get('artist', {}).get('name', '')) + c.get('joinphrase', '')
-                   for c in credits or [])
+    return ''.join(c.get('name', c.get('artist', {}).get('name', '')) + c.get('joinphrase', '') for c in credits or [])
 
 
 class MediumChoice:
@@ -862,7 +896,7 @@ class MediumChoice:
 
     def __init__(self, medium, guessed=False):
         self.medium = medium
-        self.guessed = guessed      # several discs fit equally well; picked the first
+        self.guessed = guessed  # several discs fit equally well; picked the first
 
 
 def find_medium(release, toc, disc=None):
@@ -890,9 +924,15 @@ def find_medium(release, toc, disc=None):
 
 def describe_release(r):
     bits = [credit_name(r.get('artist-credit')), '–', r.get('title', '?')]
-    extra = [x for x in (r.get('date'), r.get('country'),
-                         ', '.join(li.get('label', {}).get('name', '') for li in r.get('label-info', [])
-                                   if li.get('label'))) if x]
+    extra = [
+        x
+        for x in (
+            r.get('date'),
+            r.get('country'),
+            ', '.join(li.get('label', {}).get('name', '') for li in r.get('label-info', []) if li.get('label')),
+        )
+        if x
+    ]
     return ' '.join(bits) + (f' ({"; ".join(extra)})' if extra else '')
 
 
@@ -902,8 +942,7 @@ def release_metadata(release, toc, disc=None):
     medium = choice.medium
     from_mb = release.get('source', 'MusicBrainz') == 'MusicBrainz'
     group = release.get('release-group', {})
-    genres = sorted(release.get('genres') or group.get('genres') or [],
-                    key=lambda g: -g.get('count', 0))
+    genres = sorted(release.get('genres') or group.get('genres') or [], key=lambda g: -g.get('count', 0))
     labels = release.get('label-info', [])
     album = {
         'ALBUM': release.get('title', ''),
@@ -926,26 +965,35 @@ def release_metadata(release, toc, disc=None):
     for i, (number, _) in enumerate(toc.tracks):
         t = mb_tracks[i] if i < len(mb_tracks) else {}
         rec = t.get('recording', {})
-        tracks.append({
-            'TITLE': t.get('title') or rec.get('title') or f'Track {number}',
-            'ARTIST': credit_name(t.get('artist-credit') or rec.get('artist-credit'))
-                      or album['ALBUMARTIST'],
-            'TRACKNUMBER': str(i + 1),
-            'TRACKTOTAL': str(len(toc.tracks)),
-            'MUSICBRAINZ_TRACKID': rec.get('id', ''),
-            'MUSICBRAINZ_RELEASETRACKID': t.get('id', ''),
-        })
+        tracks.append(
+            {
+                'TITLE': t.get('title') or rec.get('title') or f'Track {number}',
+                'ARTIST': credit_name(t.get('artist-credit') or rec.get('artist-credit')) or album['ALBUMARTIST'],
+                'TRACKNUMBER': str(i + 1),
+                'TRACKTOTAL': str(len(toc.tracks)),
+                'MUSICBRAINZ_TRACKID': rec.get('id', ''),
+                'MUSICBRAINZ_RELEASETRACKID': t.get('id', ''),
+            }
+        )
     return album, tracks
 
 
 def fallback_metadata(toc, artist, album_title, disc=None):
-    album = {'ALBUM': album_title or f'Unknown Album ({toc.musicbrainz_id()})',
-             'ALBUMARTIST': artist or 'Unknown Artist'}
+    album = {
+        'ALBUM': album_title or f'Unknown Album ({toc.musicbrainz_id()})',
+        'ALBUMARTIST': artist or 'Unknown Artist',
+    }
     if disc is not None:
         album['DISCNUMBER'] = str(disc)
-    tracks = [{'TITLE': f'Track {i + 1}', 'ARTIST': album['ALBUMARTIST'],
-               'TRACKNUMBER': str(i + 1), 'TRACKTOTAL': str(len(toc.tracks))}
-              for i in range(len(toc.tracks))]
+    tracks = [
+        {
+            'TITLE': f'Track {i + 1}',
+            'ARTIST': album['ALBUMARTIST'],
+            'TRACKNUMBER': str(i + 1),
+            'TRACKTOTAL': str(len(toc.tracks)),
+        }
+        for i in range(len(toc.tracks))
+    ]
     return album, tracks
 
 
@@ -965,7 +1013,7 @@ def fetch_cover(release_id):
 # Files
 
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
-_UNTIDY_END = re.compile(r'[\s.]+$')      # blanks of any kind (also U+00A0, U+3000) and dots
+_UNTIDY_END = re.compile(r'[\s.]+$')  # blanks of any kind (also U+00A0, U+3000) and dots
 
 
 def safe_name(name, limit=120):
@@ -990,10 +1038,9 @@ def album_folder(dest, album):
 def encode_flac(pcm, tags, path):
     """Write CD audio as tagged FLAC, and check that it decodes back to exactly `pcm`."""
     samples = np.frombuffer(pcm, dtype='<i2').reshape(-1, 2)
-    soundfile.write(path, samples, 44100, format='FLAC', subtype='PCM_16',
-                    compression_level=1.0)          # = flac -8
+    soundfile.write(path, samples, 44100, format='FLAC', subtype='PCM_16', compression_level=1.0)  # = flac -8
     flac = mutagen.flac.FLAC(path)
-    flac.clear()                                     # drop libsndfile's own comments
+    flac.clear()  # drop libsndfile's own comments
     for k, v in tags.items():
         if v:
             flac[k] = v
@@ -1029,14 +1076,13 @@ def install_album(staging, folder):
     if exists:
         clash = [n for n in names if os.path.exists(os.path.join(folder, n))]
         if clash:
-            raise SystemExit(f'{folder} already has {clash[0]}; not overwriting. '
-                             f'The rip is kept in {staging}.')
+            raise SystemExit(f'{folder} already has {clash[0]}; not overwriting. The rip is kept in {staging}.')
         target = folder
     else:
         parent, base = os.path.split(folder)
         os.makedirs(parent, exist_ok=True)
         target = os.path.join(parent, f'.{base}.platter-rip')
-        shutil.rmtree(target, ignore_errors=True)    # left by an interrupted copy
+        shutil.rmtree(target, ignore_errors=True)  # left by an interrupted copy
         os.makedirs(target)
     for name in names:
         src = os.path.join(staging, name)
@@ -1044,8 +1090,9 @@ def install_album(staging, folder):
         shutil.copyfile(src, tmp)
         if _digest(tmp) != _digest(src):
             os.remove(tmp)
-            raise SystemExit(f'Copying {name} to {target} came out different; is the drive OK? '
-                             f'The rip is kept in {staging}.')
+            raise SystemExit(
+                f'Copying {name} to {target} came out different; is the drive OK? The rip is kept in {staging}.'
+            )
         os.replace(tmp, os.path.join(target, name))
     if not exists:
         os.rename(target, folder)
@@ -1093,13 +1140,16 @@ def run_backup(argv, log):
     if code == 0:
         log('Backup done.')
         return True
-    log(f'Backup FAILED ({why}). The album is in the music folder all the same; '
-        f'back it up later with:  {shlex.join(argv)}')
+    log(
+        f'Backup FAILED ({why}). The album is in the music folder all the same; '
+        f'back it up later with:  {shlex.join(argv)}'
+    )
     return False
 
 
 # --------------------------------------------------------------------------
 # Main
+
 
 def load_config():
     try:
@@ -1129,8 +1179,7 @@ def detect_offset(reader, toc, pressings, log, search=1500):
     wanted = {p[i][1] for p in pressings if p[i][1]}
     start, end = toc.span(i)
     margin = search // SAMPLES_PER_SECTOR + 2
-    log(f'Finding the drive\'s read offset with track {toc.tracks[i][0]} '
-        f'(within ±{search} samples)...')
+    log(f"Finding the drive's read offset with track {toc.tracks[i][0]} (within ±{search} samples)...")
     raw_bytes = reader.raw_sectors(start - margin, end - start + 2 * margin)
     raw = np.frombuffer(raw_bytes, dtype='<u4')
     length = (end - start) * SAMPLES_PER_SECTOR
@@ -1141,7 +1190,7 @@ def detect_offset(reader, toc, pressings, log, search=1500):
     # most rippers agree (summed confidence over v1 and v2 checksums).
     best, best_conf = None, 0
     for k in found:
-        crcs = accuraterip_checksums(raw[base + k:base + k + length], False, False)
+        crcs = accuraterip_checksums(raw[base + k : base + k + length], False, False)
         conf = sum(p[i][0] for p in pressings if p[i][1] in crcs)
         if conf > best_conf:
             best, best_conf = k, conf
@@ -1150,36 +1199,50 @@ def detect_offset(reader, toc, pressings, log, search=1500):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Rip an audio CD to FLAC for Platter.')
-    ap.add_argument('--dest', default=os.environ.get(MUSIC_DIR_ENV),
-                    help=f'music folder to rip into (default: ${MUSIC_DIR_ENV})')
+    ap.add_argument(
+        '--dest', default=os.environ.get(MUSIC_DIR_ENV), help=f'music folder to rip into (default: ${MUSIC_DIR_ENV})'
+    )
     ap.add_argument('--device', help='drive node, e.g. /dev/bsg/1:0:0:0 (default: the first CD drive)')
     ap.add_argument('--offset', type=int, help='drive read offset in samples (default: detect)')
-    ap.add_argument('--find-offset', action='store_true',
-                    help='detect the drive read offset with this disc and remember it')
+    ap.add_argument(
+        '--find-offset', action='store_true', help='detect the drive read offset with this disc and remember it'
+    )
     ap.add_argument('--release', help='which MusicBrainz release to use: number from the list, or its ID')
-    ap.add_argument('--disc', type=int, metavar='N',
-                    help='which disc of a multi-disc release this is (default: work it out)')
-    ap.add_argument('--artist', help='album artist: tag the rip with this and --album, numbered '
-                                     'tracks, instead of what the databases say (with --album, '
-                                     'also rips when MusicBrainz is down)')
+    ap.add_argument(
+        '--disc', type=int, metavar='N', help='which disc of a multi-disc release this is (default: work it out)'
+    )
+    ap.add_argument(
+        '--artist',
+        help='album artist: tag the rip with this and --album, numbered '
+        'tracks, instead of what the databases say (with --album, '
+        'also rips when MusicBrainz is down)',
+    )
     ap.add_argument('--album', help='album title (see --artist)')
     ap.add_argument('--info', action='store_true', help='look the disc up and stop (no ripping)')
     ap.add_argument('--no-eject', action='store_true', help='leave the disc in when done')
-    ap.add_argument('--patience', type=float, default=1.0, metavar='X',
-                    help='how long to keep re-reading a damaged track: X times its playing time '
-                         f'(at least {MIN_TRACK_BUDGET // 60} min × X); 0 = never give up (default: 1)')
+    ap.add_argument(
+        '--patience',
+        type=float,
+        default=1.0,
+        metavar='X',
+        help='how long to keep re-reading a damaged track: X times its playing time '
+        f'(at least {MIN_TRACK_BUDGET // 60} min × X); 0 = never give up (default: 1)',
+    )
     backup_opts = ap.add_mutually_exclusive_group()
-    backup_opts.add_argument('--backup', metavar='CMD',
-                             help='back the new album up with CMD after copying it to the music '
-                                  'folder (%%s = album folder, %%r = it relative to the music '
-                                  'folder); default: "backup_command" in ' + CONFIG_PATH)
-    backup_opts.add_argument('--no-backup', action='store_true',
-                             help='do not run the backup command this time')
+    backup_opts.add_argument(
+        '--backup',
+        metavar='CMD',
+        help='back the new album up with CMD after copying it to the music '
+        'folder (%%s = album folder, %%r = it relative to the music '
+        'folder); default: "backup_command" in ' + CONFIG_PATH,
+    )
+    backup_opts.add_argument('--no-backup', action='store_true', help='do not run the backup command this time')
     args = ap.parse_args(argv)
     own_tags = bool(args.artist or args.album)
     if own_tags and args.release:
-        raise SystemExit('Give either --release (tags from that release) or --artist/--album '
-                         '(your own tags), not both.')
+        raise SystemExit(
+            'Give either --release (tags from that release) or --artist/--album (your own tags), not both.'
+        )
     config = load_config()
     backup = chosen_backup(config, args.backup, args.no_backup)
 
@@ -1192,16 +1255,20 @@ def main(argv=None):
     elif drives:
         path, model = drives[0]
     else:
-        raise SystemExit('No CD drive found. Plug it in, then in ChromeOS: Settings → About ChromeOS → '
-                         'Developers → Linux development environment → Manage USB devices → '
-                         'switch the drive on.')
+        raise SystemExit(
+            'No CD drive found. Plug it in, then in ChromeOS: Settings → About ChromeOS → '
+            'Developers → Linux development environment → Manage USB devices → '
+            'switch the drive on.'
+        )
     drive = open_drive(path)
     drive.wait_ready()
     drive.set_max_speed()
     toc = drive.read_toc()
     log(f'Drive: {model} ({path})')
-    log(f'Disc: {len(toc.tracks)} audio tracks, {fmt_time(toc.leadout - toc.tracks[0][1])}'
-        + (f', plus {len(toc.data_tracks)} data track(s)' if toc.data_tracks else ''))
+    log(
+        f'Disc: {len(toc.tracks)} audio tracks, {fmt_time(toc.leadout - toc.tracks[0][1])}'
+        + (f', plus {len(toc.data_tracks)} data track(s)' if toc.data_tracks else '')
+    )
     log(f'MusicBrainz disc ID: {toc.musicbrainz_id()}')
     if toc.preemphasis:
         log(f'Note: track(s) {toc.preemphasis} use pre-emphasis; they are ripped as is.')
@@ -1212,55 +1279,66 @@ def main(argv=None):
     except (urllib.error.URLError, OSError) as e:
         log(f'AccurateRip lookup failed ({e}); tracks will be verified by reading twice.')
         pressings = []
-    log(f'AccurateRip: {len(pressings)} pressing(s) of this disc in the database'
-        if pressings else 'AccurateRip: this disc is not in the database')
+    log(
+        f'AccurateRip: {len(pressings)} pressing(s) of this disc in the database'
+        if pressings
+        else 'AccurateRip: this disc is not in the database'
+    )
 
     hello = gnudb_hello(config)
-    releases = find_releases(toc, log, unknown_ok=bool(args.artist and args.album),
-                             gnudb=lambda toc, log: lookup_gnudb(toc, log, hello=hello))
+    releases = find_releases(
+        toc,
+        log,
+        unknown_ok=bool(args.artist and args.album),
+        gnudb=lambda toc, log: lookup_gnudb(toc, log, hello=hello),
+    )
     release = None
-    if not any(r.get('source', 'MusicBrainz') == 'MusicBrainz' and not r.get('similar')
-               for r in releases):
-        log(f'Add this disc to MusicBrainz, or attach it to its release there: '
-            f'{toc.musicbrainz_submit_url()}')
+    if not any(r.get('source', 'MusicBrainz') == 'MusicBrainz' and not r.get('similar') for r in releases):
+        log(f'Add this disc to MusicBrainz, or attach it to its release there: {toc.musicbrainz_submit_url()}')
     if releases:
         log(f'{releases[0].get("source", "MusicBrainz")}:')
         for n, r in enumerate(releases, 1):
-            log(f'  {n}. {describe_release(r)}  [{r["id"]}]'
-                + ('  (MusicBrainz: similar timings only)' if r.get('similar') else ''))
+            log(
+                f'  {n}. {describe_release(r)}  [{r["id"]}]'
+                + ('  (MusicBrainz: similar timings only)' if r.get('similar') else '')
+            )
         release = pick_release(releases, args.release, own_tags)
         if own_tags:
             log('Not using these: tagging with --artist/--album instead.')
         elif release is None:
-            msg = ('Not ripping: MusicBrainz does not know this disc, and the releases above '
-                   'only have similar track timings, so they may be another album. Check them '
-                   '(for example by their track lengths on musicbrainz.org) and rip with '
-                   '--release N if one is right, or give --artist and --album to rip with '
-                   'numbered tracks.')
+            msg = (
+                'Not ripping: MusicBrainz does not know this disc, and the releases above '
+                'only have similar track timings, so they may be another album. Check them '
+                '(for example by their track lengths on musicbrainz.org) and rip with '
+                '--release N if one is right, or give --artist and --album to rip with '
+                'numbered tracks.'
+            )
             if not args.info:
                 raise SystemExit(msg)
             log(msg)
             return 0
         if release and len(releases) > 1:
-            log(f'Using {releases.index(release) + 1}' +
-                ('' if args.release else ' (choose another with --release N)'))
+            log(f'Using {releases.index(release) + 1}' + ('' if args.release else ' (choose another with --release N)'))
 
     if release:
         choice = find_medium(release, toc, args.disc)
         if choice.guessed:
-            log(f'Note: this release has several discs with {len(toc.tracks)} tracks and MusicBrainz '
+            log(
+                f'Note: this release has several discs with {len(toc.tracks)} tracks and MusicBrainz '
                 f'cannot tell which one this is; assuming disc {choice.medium.get("position", 1)}. '
-                'Use --disc N if that is wrong.')
+                'Use --disc N if that is wrong.'
+            )
         album, tracks = release_metadata(release, toc, args.disc)
     else:
         album, tracks = fallback_metadata(toc, args.artist, args.album, args.disc)
     folder = album_folder(args.dest, album) if args.dest else None
     log(f'Album: {album["ALBUMARTIST"]} – {album["ALBUM"]}')
     for t in tracks:
-        log(f'  {int(t["TRACKNUMBER"]):2d}. {t["TITLE"]}'
-            + (f'  ({t["ARTIST"]})' if t['ARTIST'] != album['ALBUMARTIST'] else ''))
-    log(f'Into: {folder}' if folder else
-        f'Into: (no music folder: set {MUSIC_DIR_ENV} or use --dest)')
+        log(
+            f'  {int(t["TRACKNUMBER"]):2d}. {t["TITLE"]}'
+            + (f'  ({t["ARTIST"]})' if t['ARTIST'] != album['ALBUMARTIST'] else '')
+        )
+    log(f'Into: {folder}' if folder else f'Into: (no music folder: set {MUSIC_DIR_ENV} or use --dest)')
     backup_cmd = backup_argv(backup, folder, args.dest) if backup and folder else None
     if backup_cmd:
         log(f'Then backed up with: {shlex.join(backup_cmd)}')
@@ -1277,11 +1355,15 @@ def main(argv=None):
             save_config(config)
             offset = found
         elif args.find_offset:
-            raise SystemExit('Could not find the offset with this disc (it needs a disc with at '
-                             'least 3 tracks that AccurateRip knows). Try another disc.')
+            raise SystemExit(
+                'Could not find the offset with this disc (it needs a disc with at '
+                'least 3 tracks that AccurateRip knows). Try another disc.'
+            )
         else:
-            log('Read offset unknown (this disc cannot tell it); ripping with 0. '
-                'Run with --find-offset on another disc to set it.')
+            log(
+                'Read offset unknown (this disc cannot tell it); ripping with 0. '
+                'Run with --find-offset on another disc to set it.'
+            )
     if offset is None:
         offset = offsets.get(model, 0)
     reader.offset = offset
@@ -1291,26 +1373,32 @@ def main(argv=None):
 
     # ---- rip
     if not args.dest:
-        raise SystemExit(f'Which music folder should the album go to? Pass --dest, or set it once in '
-                         f'~/.bashrc:  export {MUSIC_DIR_ENV}=/mnt/shared/removable/<drive>/Music')
+        raise SystemExit(
+            f'Which music folder should the album go to? Pass --dest, or set it once in '
+            f'~/.bashrc:  export {MUSIC_DIR_ENV}=/mnt/shared/removable/<drive>/Music'
+        )
     if not os.path.isdir(args.dest):
-        raise SystemExit(f'{args.dest} does not exist. Is the music drive shared with Linux? '
-                         '(Files app → right-click the drive → Share with Linux)')
+        raise SystemExit(
+            f'{args.dest} does not exist. Is the music drive shared with Linux? '
+            '(Files app → right-click the drive → Share with Linux)'
+        )
     if backup_cmd and not shutil.which(backup_cmd[0]):
-        raise SystemExit(f'The backup command {backup_cmd[0]} is not installed (or not on PATH). '
-                         f'Install it, change "backup_command" in {CONFIG_PATH}, or rip with '
-                         '--no-backup.')
+        raise SystemExit(
+            f'The backup command {backup_cmd[0]} is not installed (or not on PATH). '
+            f'Install it, change "backup_command" in {CONFIG_PATH}, or rip with '
+            '--no-backup.'
+        )
     names = [track_filename(album, t) for t in tracks]
     clash = [n for n in names if os.path.exists(os.path.join(folder, n))]
     if clash:
-        raise SystemExit(f'{folder} already has {clash[0]}; not overwriting. '
-                         'Move it away first, or pick another release.')
+        raise SystemExit(
+            f'{folder} already has {clash[0]}; not overwriting. Move it away first, or pick another release.'
+        )
     staging = staging_folder(toc)
-    shutil.rmtree(staging, ignore_errors=True)       # an earlier, interrupted rip
+    shutil.rmtree(staging, ignore_errors=True)  # an earlier, interrupted rip
     os.makedirs(staging)
     log(f'Ripping into {staging}; the album goes to the music folder when every track is done.')
-    has_cover = any(os.path.exists(os.path.join(folder, n))
-                    for n in ('cover.jpg', 'folder.jpg', 'Folder.jpg'))
+    has_cover = any(os.path.exists(os.path.join(folder, n)) for n in ('cover.jpg', 'folder.jpg', 'Folder.jpg'))
     if release and release.get('source', 'MusicBrainz') == 'MusicBrainz' and not has_cover:
         cover = fetch_cover(release['id'])
         if cover:
@@ -1333,8 +1421,8 @@ def main(argv=None):
         def progress_from(t0, label=label, total=total):
             def progress(done):
                 speed = done / max(time.time() - t0, 1e-6) / 176400
-                print(f'\r{label}: {min(done, total) * 100 // total:3d}%  {speed:4.1f}×',
-                      end='', flush=True)
+                print(f'\r{label}: {min(done, total) * 100 // total:3d}%  {speed:4.1f}×', end='', flush=True)
+
             return progress
 
         raw, window = reader.read_track(i, progress_from(t_start))
@@ -1345,8 +1433,11 @@ def main(argv=None):
         if conf:
             status = f'accurate (AccurateRip confidence {conf})'
         else:
-            log(f'{label}: ' + ('not matched in AccurateRip' if pressings else 'no AccurateRip data')
-                + ', reading it again to compare...')
+            log(
+                f'{label}: '
+                + ('not matched in AccurateRip' if pressings else 'no AccurateRip data')
+                + ', reading it again to compare...'
+            )
             v = reader.verify_track(i, raw, window, log, progress_from(time.time()))
             print('\r' + ' ' * 40 + '\r', end='')
             raw = v.raw
@@ -1356,23 +1447,23 @@ def main(argv=None):
             if conf:
                 status = f'accurate after re-reading (AccurateRip confidence {conf})'
             elif v.gave_up:
-                status = f'MAY HAVE ERRORS (damaged: gave up re-reading after ' \
-                         f'{(time.time() - t_start) / 60:.0f} min; {v.uncertain} unsettled ' \
-                         f'chunk(s), {reader.unreadable} unreadable sector(s))'
+                status = (
+                    f'MAY HAVE ERRORS (damaged: gave up re-reading after '
+                    f'{(time.time() - t_start) / 60:.0f} min; {v.uncertain} unsettled '
+                    f'chunk(s), {reader.unreadable} unreadable sector(s))'
+                )
             elif v.uncertain or reader.unreadable:
-                status = f'MAY HAVE ERRORS ({v.uncertain} unsettled chunk(s), ' \
-                         f'{reader.unreadable} unreadable sector(s))'
+                status = f'MAY HAVE ERRORS ({v.uncertain} unsettled chunk(s), {reader.unreadable} unreadable sector(s))'
             elif v.differing:
                 status = 'reads differed but were settled; not verified by AccurateRip'
             else:
-                status = 'two reads identical' + (' (AccurateRip has a different pressing)'
-                                                  if pressings else '')
+                status = 'two reads identical' + (' (AccurateRip has a different pressing)' if pressings else '')
         summary.append(status)
         encode_flac(pcm, {**album, **tags}, os.path.join(staging, names[i]))
         log(f'{label}: {names[i]} — {status}')
 
     if not args.no_eject:
-        drive.eject()                                # the next disc can go in while we copy
+        drive.eject()  # the next disc can go in while we copy
     drive.close()
     log('Copying the album to the music folder...')
     install_album(staging, folder)

@@ -21,8 +21,9 @@ class TestMcdi:
         assert from_file.musicbrainz_toc() == kitaro.musicbrainz_toc()
 
     def test_a_real_wmp_value(self):
-        toc = py.toc_from_mcdi('11+96+48A3+71A0+A820+E58D+1266F+1670B+19A69+1D04C+21AC5+27713+2ED79'
-                               '+34742+37D8E+3B038+3EEB6+4B0E6+50AFA')
+        toc = py.toc_from_mcdi(
+            '11+96+48A3+71A0+A820+E58D+1266F+1670B+19A69+1D04C+21AC5+27713+2ED79+34742+37D8E+3B038+3EEB6+4B0E6+50AFA'
+        )
         assert len(toc.tracks) == 17
         assert toc.tracks[0] == (1, 0)
         assert toc.leadout == 0x50AFA - 150
@@ -39,33 +40,41 @@ class TestMcdi:
 
     def test_no_enhanced_cd_variant_when_the_last_track_is_too_close(self):
         # A real disc: track 19 starts 7,000 sectors after track 18, less than the 11,400 data gap.
-        toc = py.toc_from_mcdi('13+B7+2B64+6557+830E+ACE2+DD7A+12674+156A6+18702+1B9C2+1EC85+231E0+26CDA'
-                               '+2B23C+2EB12+31BB2+35E06+3857C+39F60+3F28C')
+        toc = py.toc_from_mcdi(
+            '13+B7+2B64+6557+830E+ACE2+DD7A+12674+156A6+18702+1B9C2+1EC85+231E0+26CDA'
+            '+2B23C+2EB12+31BB2+35E06+3857C+39F60+3F28C'
+        )
         assert len(toc.tracks) == 19
         assert py.without_last_track(toc) is None
 
 
 class TestText:
-    @pytest.mark.parametrize('ours, theirs', [
-        ('Live 1975-85 [Disc 2]', 'Live/1975–85'),
-        ('Born in the U.S.A.', 'Born In The USA'),
-        ('Minimum-Maximum (Live)', 'Minimum‐Maximum'),
-        ('Tuuleen piirretyt vuodet', 'Tuuleen Piirretyt Vuodet'),
-        ('X & Y', 'X&Y'),
-        ('Hunting High & Low', 'Hunting High and Low'),
-        ('Light and Shade', 'Light + Shade'),
-    ])
+    @pytest.mark.parametrize(
+        'ours, theirs',
+        [
+            ('Live 1975-85 [Disc 2]', 'Live/1975–85'),
+            ('Born in the U.S.A.', 'Born In The USA'),
+            ('Minimum-Maximum (Live)', 'Minimum‐Maximum'),
+            ('Tuuleen piirretyt vuodet', 'Tuuleen Piirretyt Vuodet'),
+            ('X & Y', 'X&Y'),
+            ('Hunting High & Low', 'Hunting High and Low'),
+            ('Light and Shade', 'Light + Shade'),
+        ],
+    )
     def test_titles_match_across_punctuation_disc_suffix_and_brackets(self, ours, theirs):
         assert py.titles_match(ours, theirs)
 
     def test_other_titles_do_not_match(self):
         assert not py.titles_match('Born to Run', 'Born in the U.S.A.')
 
-    @pytest.mark.parametrize('ours, theirs', [
-        ('Tres Lunas', 'Tr3s Lunas'),
-        ('Alchemy (Live)', 'Alchemy: Dire Straits Live'),
-        ('R.E.T.R.O.', 'R.E.T.R.O'),
-    ])
+    @pytest.mark.parametrize(
+        'ours, theirs',
+        [
+            ('Tres Lunas', 'Tr3s Lunas'),
+            ('Alchemy (Live)', 'Alchemy: Dire Straits Live'),
+            ('R.E.T.R.O.', 'R.E.T.R.O'),
+        ],
+    )
     def test_look_alike_titles_are_similar(self, ours, theirs):
         assert py.titles_similar(ours, theirs)
 
@@ -74,13 +83,18 @@ class TestText:
         assert not py.titles_similar('Hits', 'Hits of the 80s'), 'too short to be a prefix match'
         assert not py.titles_similar('Born to Run', 'Born in the U.S.A.')
 
-    @pytest.mark.parametrize('ours, theirs', [
-        ('Howard Shelley: City Of London Sinfonia',
-         'Wolfgang Amadeus Mozart; City of London Sinfonia, Howard Shelley'),
-        ('a-ha', 'a‐ha'),
-        ('Bruce Springsteen', 'Bruce Springsteen & The E Street Band'),
-        ('Eri Esittäjiä', 'Various Artists'),
-    ])
+    @pytest.mark.parametrize(
+        'ours, theirs',
+        [
+            (
+                'Howard Shelley: City Of London Sinfonia',
+                'Wolfgang Amadeus Mozart; City of London Sinfonia, Howard Shelley',
+            ),
+            ('a-ha', 'a‐ha'),
+            ('Bruce Springsteen', 'Bruce Springsteen & The E Street Band'),
+            ('Eri Esittäjiä', 'Various Artists'),
+        ],
+    )
     def test_artists_match_wmp_classical_credits_and_various_artists(self, ours, theirs):
         assert py.artists_match(ours, theirs)
 
@@ -92,11 +106,14 @@ class TestText:
     def test_the_various_artists_names_are_folded(self, name):
         assert py.fold(name) == name
 
-    @pytest.mark.parametrize('title, search', [
-        ('Something That You Said - EP', ('Something That You Said', 'EP')),
-        ('Hey - Single', ('Hey', 'Single')),
-        ('Greatest Hits (CD 2)', ('Greatest Hits', None)),
-    ])
+    @pytest.mark.parametrize(
+        'title, search',
+        [
+            ('Something That You Said - EP', ('Something That You Said', 'EP')),
+            ('Hey - Single', ('Hey', 'Single')),
+            ('Greatest Hits (CD 2)', ('Greatest Hits', None)),
+        ],
+    )
     def test_search_title_takes_the_itunes_type_suffix_off(self, title, search):
         assert py.search_title(title) == search
 
@@ -107,21 +124,25 @@ def info(path='a.flac', album='A', album_artist='X', artist=None, year=None, mcd
 
 class TestGrouping:
     def test_tracks_of_one_cd_stay_together_despite_stand_in_tags(self):
-        albums = py.group_albums([
-            info('1.flac', 'Tuntematon albumi (26.9.2024 0.59.52)', 'Tuntematon esittäjä', mcdi='M'),
-            info('2.flac', 'Super Hits', 'Bonnie Tyler', mcdi='M', year=1999),
-            info('3.flac', 'Super Hits', 'Bonnie Tyler', mcdi='M', year=1999),
-        ])
+        albums = py.group_albums(
+            [
+                info('1.flac', 'Tuntematon albumi (26.9.2024 0.59.52)', 'Tuntematon esittäjä', mcdi='M'),
+                info('2.flac', 'Super Hits', 'Bonnie Tyler', mcdi='M', year=1999),
+                info('3.flac', 'Super Hits', 'Bonnie Tyler', mcdi='M', year=1999),
+            ]
+        )
         (album,) = albums.values()
         assert (album.artist, album.title, len(album.files)) == ('Bonnie Tyler', 'Super Hits', 3)
         assert album.current_year == 1999
 
     def test_discs_and_copies_of_one_album_are_one_row(self):
-        albums = py.group_albums([
-            info('a/1.flac', 'Live 1975-85 [Disc 1]', 'Bruce Springsteen', mcdi='D1'),
-            info('a/2.flac', 'Live 1975-85 [Disc 2]', 'Bruce Springsteen', mcdi='D2'),
-            info('b/1.m4a', 'Live 1975-85', 'bruce springsteen', kind='m4a'),
-        ])
+        albums = py.group_albums(
+            [
+                info('a/1.flac', 'Live 1975-85 [Disc 1]', 'Bruce Springsteen', mcdi='D1'),
+                info('a/2.flac', 'Live 1975-85 [Disc 2]', 'Bruce Springsteen', mcdi='D2'),
+                info('b/1.m4a', 'Live 1975-85', 'bruce springsteen', kind='m4a'),
+            ]
+        )
         (album,) = albums.values()
         assert album.mcdis == ['D1', 'D2']
 
@@ -130,9 +151,16 @@ class TestGrouping:
 
 
 def release(group_id, title, date, kind='Album', secondary=(), artist='Bruce Springsteen'):
-    return {'artist-credit': [{'name': artist, 'joinphrase': ''}],
-            'release-group': {'id': group_id, 'title': title, 'first-release-date': date,
-                              'primary-type': kind, 'secondary-types': list(secondary)}}
+    return {
+        'artist-credit': [{'name': artist, 'joinphrase': ''}],
+        'release-group': {
+            'id': group_id,
+            'title': title,
+            'first-release-date': date,
+            'primary-type': kind,
+            'secondary-types': list(secondary),
+        },
+    }
 
 
 def album(title='Live 1975-85', artist='Bruce Springsteen'):
@@ -141,8 +169,9 @@ def album(title='Live 1975-85', artist='Bruce Springsteen'):
 
 class TestDiscDecision:
     def test_exact_disc_id_with_one_album_is_a_yes(self):
-        m = py.from_disc_lookup(album(), {'id': 'x', 'releases': [release('g1', 'Live/1975–85', '1986-11-10')] * 2},
-                                exact=True)
+        m = py.from_disc_lookup(
+            album(), {'id': 'x', 'releases': [release('g1', 'Live/1975–85', '1986-11-10')] * 2}, exact=True
+        )
         assert (m.method, m.decision, m.date, m.group_id) == ('discid', 'yes', '1986-11-10', 'g1')
 
     def test_near_match_with_the_same_title_is_a_yes(self):
@@ -158,32 +187,50 @@ class TestDiscDecision:
         assert py.from_disc_lookup(album(), res, exact=False) is None, 'no evidence at all'
 
     def test_several_albums_on_one_disc_title_decides_or_human_checks(self):
-        res = {'id': 'x', 'releases': [release('g1', 'Greatest Hits', '1995', secondary=['Compilation']),
-                                       release('g2', 'Live 1975-85', '1986')]}
+        res = {
+            'id': 'x',
+            'releases': [
+                release('g1', 'Greatest Hits', '1995', secondary=['Compilation']),
+                release('g2', 'Live 1975-85', '1986'),
+            ],
+        }
         m = py.from_disc_lookup(album(), res, exact=True)
         assert (m.decision, m.group_id) == ('yes', 'g2')
         m = py.from_disc_lookup(album('Something else'), res, exact=True)
-        assert (m.decision, m.group_id) == ('check', 'g2')     # the earlier one, flagged
+        assert (m.decision, m.group_id) == ('check', 'g2')  # the earlier one, flagged
 
     def test_near_match_with_unrelated_albums_falls_back_to_search(self):
         # What a fuzzy TOC lookup really returned for a Finnish Christmas CD.
-        res = {'releases': [release('a', 'Greatest Hits', '1989', artist='Shakin’ Stevens'),
-                            release('b', 'LOVE HATE', '2026-09-09', artist='Someone'),
-                            release('c', 'From Outer Space To Inner Space', '1995', artist='Other')]}
+        res = {
+            'releases': [
+                release('a', 'Greatest Hits', '1989', artist='Shakin’ Stevens'),
+                release('b', 'LOVE HATE', '2026-09-09', artist='Someone'),
+                release('c', 'From Outer Space To Inner Space', '1995', artist='Other'),
+            ]
+        }
         assert py.from_disc_lookup(album('Joulun Tunnelmia', 'Instrumental'), res, exact=False) is None
 
     def test_near_match_title_and_artist_must_both_agree_among_several(self):
-        res = {'releases': [release('a', '20 Suosikkia', '1996', artist='Mamba'),
-                            release('b', '20 Suosikkia', '2004-02', artist='Egotrippi'),
-                            release('c', 'Das Nummer 1 Album!', '2010', artist='Various Artists')]}
+        res = {
+            'releases': [
+                release('a', '20 Suosikkia', '1996', artist='Mamba'),
+                release('b', '20 Suosikkia', '2004-02', artist='Egotrippi'),
+                release('c', 'Das Nummer 1 Album!', '2010', artist='Various Artists'),
+            ]
+        }
         m = py.from_disc_lookup(album('20 Suosikkia', 'Egotrippi'), res, exact=False)
         assert (m.decision, m.group_id) == ('yes', 'b')
 
     def test_near_match_of_a_various_artists_cd_needs_the_title(self):
-        res = {'releases': [release('a', 'Huge Club Tunes', '2005-11-01', artist='Various Artists'),
-                            release('b', 'Premium BEST', '2020-01-29', artist='Various Artists')]}
-        assert py.from_disc_lookup(album('Valkea Ruusu 20 Suosikkivalssia', 'Various Artists'), res,
-                                   exact=False) is None
+        res = {
+            'releases': [
+                release('a', 'Huge Club Tunes', '2005-11-01', artist='Various Artists'),
+                release('b', 'Premium BEST', '2020-01-29', artist='Various Artists'),
+            ]
+        }
+        assert (
+            py.from_disc_lookup(album('Valkea Ruusu 20 Suosikkivalssia', 'Various Artists'), res, exact=False) is None
+        )
 
     def test_nothing_found(self):
         assert py.from_disc_lookup(album(), {}, exact=False) is None
@@ -192,12 +239,14 @@ class TestDiscDecision:
 @pytest.fixture
 def lookup(monkeypatch):
     """py.lookup of an album whose files say `current_year`, with the search finding `found`."""
+
     def lookup(found, current_year):
         monkeypatch.setattr(py, 'lookup_disc', lambda *args: None)
         monkeypatch.setattr(py, 'lookup_search', lambda *args: found)
         a = album()
         a.files = [info(year=current_year)]
         return py.lookup(a, False, print)
+
     return lookup
 
 
@@ -217,23 +266,38 @@ class TestLookup:
 
 
 def group(gid, title, date, kind='Album', artist='Bruce Springsteen', score=100, secondary=()):
-    return {'id': gid, 'title': title, 'first-release-date': date, 'primary-type': kind, 'score': score,
-            'secondary-types': list(secondary), 'artist-credit': [{'name': artist, 'joinphrase': ''}]}
+    return {
+        'id': gid,
+        'title': title,
+        'first-release-date': date,
+        'primary-type': kind,
+        'score': score,
+        'secondary-types': list(secondary),
+        'artist-credit': [{'name': artist, 'joinphrase': ''}],
+    }
 
 
 class TestSearchDecision:
     def test_prefers_the_album_over_an_ep_of_the_same_name_and_always_asks(self):
         # MusicBrainz's own top hit for this search really is the EP.
-        res = {'release-groups': [group('ep', 'Born in the U.S.A.', '1984', 'EP'),
-                                  group('lp', 'Born in the U.S.A.', '1984-06-04'),
-                                  group('x', 'Born to Run', '1975-08-25')]}
+        res = {
+            'release-groups': [
+                group('ep', 'Born in the U.S.A.', '1984', 'EP'),
+                group('lp', 'Born in the U.S.A.', '1984-06-04'),
+                group('x', 'Born to Run', '1975-08-25'),
+            ]
+        }
         m = py.from_search(album('Born in the U.S.A.'), res)
         assert (m.method, m.decision, m.group_id, m.date) == ('search', 'check', 'lp', '1984-06-04')
         assert 'also' in m.note
 
     def test_itunes_ep_suffix_picks_the_ep(self):
-        res = {'release-groups': [group('lp', 'Something That You Said', '2003', artist='The Bangles'),
-                                  group('ep', 'Something That You Said', '2003-05', 'EP', artist='The Bangles')]}
+        res = {
+            'release-groups': [
+                group('lp', 'Something That You Said', '2003', artist='The Bangles'),
+                group('ep', 'Something That You Said', '2003-05', 'EP', artist='The Bangles'),
+            ]
+        }
         assert py.from_search(album('Something That You Said - EP', 'The Bangles'), res).group_id == 'ep'
 
     def test_plain_album_before_live_or_compilation(self):
@@ -241,8 +305,12 @@ class TestSearchDecision:
         assert py.from_search(album('Hits'), res).group_id == 'studio'
 
     def test_musicbrainz_spelling_is_found_but_exact_titles_rank_first(self):
-        res = {'release-groups': [group('x', 'Tr3s Lunas', '2002-06-17', artist='Mike Oldfield'),
-                                  group('y', 'Tres Lunas', '2002', artist='Mike Oldfield', secondary=['Compilation'])]}
+        res = {
+            'release-groups': [
+                group('x', 'Tr3s Lunas', '2002-06-17', artist='Mike Oldfield'),
+                group('y', 'Tres Lunas', '2002', artist='Mike Oldfield', secondary=['Compilation']),
+            ]
+        }
         assert py.from_search(album('Tres Lunas', 'Mike Oldfield'), res).group_id == 'y'
         res = {'release-groups': [group('x', 'Tr3s Lunas', '2002-06-17', artist='Mike Oldfield')]}
         assert py.from_search(album('Tres Lunas', 'Mike Oldfield'), res).group_id == 'x'
@@ -252,10 +320,17 @@ class TestSearchDecision:
         assert py.from_search(album('Greatest Hits', 'Peter Gabriel'), res) is None
 
 
-PLAN_ROW = {'apply': 'yes', 'original_date': '1985', 'current_year': 1986, 'method': 'discid',
-            'album_artist': 'Bruce Springsteen & The E Street Band', 'album': 'Live 1975-85',
-            'files': 40, 'release_group': '6b56d7c1-b1c0-43fb-ba21-1a0b5004ce3e',
-            'note': 'tab\tfree "quotes"'}
+PLAN_ROW = {
+    'apply': 'yes',
+    'original_date': '1985',
+    'current_year': 1986,
+    'method': 'discid',
+    'album_artist': 'Bruce Springsteen & The E Street Band',
+    'album': 'Live 1975-85',
+    'files': 40,
+    'release_group': '6b56d7c1-b1c0-43fb-ba21-1a0b5004ce3e',
+    'note': 'tab\tfree "quotes"',
+}
 
 
 class TestPlan:
@@ -281,6 +356,7 @@ class TestPlan:
 
 # ---------------------------------------------------------------- writing
 
+
 def make_flac(path, seconds=0.5):
     """A FLAC laid out like the Windows Media Player rips: tags, no padding."""
     rng = np.random.default_rng(1)
@@ -304,34 +380,53 @@ def box(kind, *parts):
 
 def make_m4a(path, audio=b'\x21' * 4096):
     """A minimal iTunes-style M4A: tags in moov, audio in mdat, one chunk offset to keep right."""
+
     def data(text):
         return box(b'data', struct.pack('>II', 1, 0), text.encode())
-    ilst = box(b'ilst', box('©alb'.encode('latin-1'), data('Born in the U.S.A.')),
-               box(b'aART', data('Bruce Springsteen')), box('©day'.encode('latin-1'), data('1984-06-04T07:00:00Z')))
+
+    ilst = box(
+        b'ilst',
+        box('©alb'.encode('latin-1'), data('Born in the U.S.A.')),
+        box(b'aART', data('Bruce Springsteen')),
+        box('©day'.encode('latin-1'), data('1984-06-04T07:00:00Z')),
+    )
     meta = box(b'meta', b'\0\0\0\0', box(b'hdlr', b'\0' * 8 + b'mdirappl' + b'\0' * 9), ilst)
     mvhd = box(b'mvhd', struct.pack('>IIIII', 0, 0, 0, 44100, 44100 * 2) + b'\0' * 80)
     mdhd = box(b'mdhd', struct.pack('>IIIIIHH', 0, 0, 0, 44100, 44100 * 2, 0, 0))
     hdlr = box(b'hdlr', b'\0' * 8 + b'soun' + b'\0' * 13)
-    esds = box(b'esds', b'\0' * 4 + bytes([3, 25, 0, 1, 0, 4, 17, 0x40, 0x15]) + b'\0' * 11 + bytes([5, 2, 0x12, 0x10, 6, 1, 2]))
-    mp4a = box(b'mp4a', b'\0' * 6 + struct.pack('>H', 1) + b'\0' * 8 + struct.pack('>HHHHI', 2, 16, 0, 0, 44100 << 16), esds)
+    esds = box(
+        b'esds',
+        b'\0' * 4 + bytes([3, 25, 0, 1, 0, 4, 17, 0x40, 0x15]) + b'\0' * 11 + bytes([5, 2, 0x12, 0x10, 6, 1, 2]),
+    )
+    mp4a = box(
+        b'mp4a', b'\0' * 6 + struct.pack('>H', 1) + b'\0' * 8 + struct.pack('>HHHHI', 2, 16, 0, 0, 44100 << 16), esds
+    )
     stsd = box(b'stsd', struct.pack('>II', 0, 1), mp4a)
 
     def build(chunk_offset):
         stco = box(b'stco', struct.pack('>III', 0, 1, chunk_offset))
-        stbl = box(b'stbl', stsd, box(b'stts', struct.pack('>II', 0, 0)), box(b'stsc', struct.pack('>II', 0, 0)),
-                   box(b'stsz', struct.pack('>III', 0, 0, 0)), stco)
-        trak = box(b'trak', box(b'tkhd', b'\0' * 84), box(b'mdia', mdhd, hdlr, box(b'minf', box(b'smhd', b'\0' * 8), stbl)))
+        stbl = box(
+            b'stbl',
+            stsd,
+            box(b'stts', struct.pack('>II', 0, 0)),
+            box(b'stsc', struct.pack('>II', 0, 0)),
+            box(b'stsz', struct.pack('>III', 0, 0, 0)),
+            stco,
+        )
+        trak = box(
+            b'trak', box(b'tkhd', b'\0' * 84), box(b'mdia', mdhd, hdlr, box(b'minf', box(b'smhd', b'\0' * 8), stbl))
+        )
         return box(b'ftyp', b'M4A ' + b'\0\0\0\0' + b'M4A mp42isom') + box(b'moov', mvhd, trak, box(b'udta', meta))
 
     head = build(0)
-    head = build(len(head) + 8)          # the chunk starts right after the mdat header
+    head = build(len(head) + 8)  # the chunk starts right after the mdat header
     path.write_bytes(head + box(b'mdat', audio))
 
 
 def chunk_offset(path):
     b = path.read_bytes()
     i = b.index(b'stco')
-    return struct.unpack('>I', b[i + 12:i + 16])[0], b
+    return struct.unpack('>I', b[i + 12 : i + 16])[0], b
 
 
 def listing(folder):
@@ -386,17 +481,18 @@ class TestRewrite:
         path = tmp_path / 'a.m4a'
         make_m4a(path)
         offset, b = chunk_offset(path)
-        assert b[offset:offset + 4] == b'\x21' * 4
+        assert b[offset : offset + 4] == b'\x21' * 4
         audio = py.audio_digest(path)
         assert py.rewrite(path, 'm4a', TAGS, work) == ['ORIGINALDATE', 'MUSICBRAINZ_RELEASEGROUPID']
         m = mutagen.mp4.MP4(path)
         assert bytes(m['----:com.apple.iTunes:ORIGINALDATE'][0]) == b'1986-11-10'
-        assert bytes(m['----:com.apple.iTunes:MusicBrainz Release Group Id'][0]) == \
-            b'6b56d7c1-b1c0-43fb-ba21-1a0b5004ce3e'
+        assert (
+            bytes(m['----:com.apple.iTunes:MusicBrainz Release Group Id'][0]) == b'6b56d7c1-b1c0-43fb-ba21-1a0b5004ce3e'
+        )
         assert m['©alb'] == ['Born in the U.S.A.']
         assert py.audio_digest(path) == audio
         offset, b = chunk_offset(path)
-        assert b[offset:offset + 4096] == b'\x21' * 4096, 'the chunk offset still points at the audio'
+        assert b[offset : offset + 4096] == b'\x21' * 4096, 'the chunk offset still points at the audio'
         assert py.read_file(path).original_date == '1986-11-10'
 
     def test_a_file_changed_meanwhile_is_left_alone(self, tmp_path, work, monkeypatch):
@@ -405,8 +501,9 @@ class TestRewrite:
         real_add = py.add_tags
 
         def add_and_touch(*args):
-            os.utime(path, ns=(1, 1))      # someone else writes the original during our work
+            os.utime(path, ns=(1, 1))  # someone else writes the original during our work
             return real_add(*args)
+
         monkeypatch.setattr(py, 'add_tags', add_and_touch)
         with pytest.raises(py.WriteError, match='changed by something else'):
             py.rewrite(path, 'flac', TAGS, work)
@@ -437,10 +534,18 @@ class TestApply:
         f['WM/MCDI'] = '2+96+1000+5000'
         f.save()
         plan = tmp_path / 'plan.tsv'
-        row = {'original_date': '1986-11-10', 'current_year': 1986, 'method': 'discid',
-               'album_artist': 'Bruce Springsteen', 'files': 1, 'release_group': '', 'note': ''}
-        py.write_plan(plan, [{**row, 'apply': 'yes', 'album': 'Live 1975-85'},
-                             {**row, 'apply': 'check', 'album': 'Other'}])
+        row = {
+            'original_date': '1986-11-10',
+            'current_year': 1986,
+            'method': 'discid',
+            'album_artist': 'Bruce Springsteen',
+            'files': 1,
+            'release_group': '',
+            'note': '',
+        }
+        py.write_plan(
+            plan, [{**row, 'apply': 'yes', 'album': 'Live 1975-85'}, {**row, 'apply': 'check', 'album': 'Other'}]
+        )
         monkeypatch.setattr(py, 'CACHE_ROOT', str(tmp_path / 'cache'))
         out = []
         py.cmd_apply(argparse.Namespace(plan=plan, dest=music, dry_run=False, limit=None), out.append)

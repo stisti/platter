@@ -31,7 +31,7 @@ class TestToc:
         assert url.startswith('https://musicbrainz.org/cdtoc/attach?')
         assert 'id=BUa_KzRqd.T8ns2TNwNV_owbDKI-' in url
         assert 'tracks=9' in url
-        assert 'toc=1+9+192633+183+' in url    # lead-out and offsets + 150 frames
+        assert 'toc=1+9+192633+183+' in url  # lead-out and offsets + 150 frames
 
     def test_accuraterip_url(self, kitaro):
         # The database file AccurateRip serves for this disc.
@@ -39,11 +39,11 @@ class TestToc:
         assert 'dBAR-009-' in kitaro.accuraterip_url()
         id1, id2, cddb = kitaro.accuraterip_ids()
         assert id1 == sum(lba for _, lba in kitaro.tracks) + 192483
-        assert cddb & 0xff == 9
+        assert cddb & 0xFF == 9
 
     def test_enhanced_cd(self):
         # Audio tracks 1-2, data track 3 in a second session.
-        toc = pr.parse_toc(read_toc_response([(1, 0, 0), (2, 0, 20000), (3, 4, 60000), (0xaa, 4, 90000)]))
+        toc = pr.parse_toc(read_toc_response([(1, 0, 0), (2, 0, 20000), (3, 4, 60000), (0xAA, 4, 90000)]))
         assert toc.tracks == [(1, 0), (2, 20000)]
         assert toc.leadout == 60000 - 11400
         assert toc.data_tracks == [(3, 60000)]
@@ -62,13 +62,13 @@ class TestChecksum:
         rng = np.random.default_rng(2)
         raw = rng.integers(0, 2**32, 588 * 40, dtype=np.uint64).astype(np.uint32)
         base, length = 588 * 5, 588 * 30
-        v1, _ = pr.accuraterip_checksums(raw[base + offset:base + offset + length], False, False)
+        v1, _ = pr.accuraterip_checksums(raw[base + offset : base + offset + length], False, False)
         assert offset in pr.find_offset_candidates(raw, base, length, {v1}, 1500)
 
     def test_parse_accuraterip(self):
         def pressing(crcs):
-            return bytes([len(crcs)]) + b'\0' * 12 + b''.join(
-                struct.pack('<BII', 5, c, 0) for c in crcs)
+            return bytes([len(crcs)]) + b'\0' * 12 + b''.join(struct.pack('<BII', 5, c, 0) for c in crcs)
+
         pressings = pr.parse_accuraterip(pressing([1, 2]) + pressing([3, 4]))
         assert pressings == [[(5, 1), (5, 2)], [(5, 3), (5, 4)]]
         assert pr.accuraterip_match(pressings, 1, (4, 99)) == 5
@@ -93,24 +93,27 @@ class TestReader:
         np.testing.assert_array_equal(read_pcm(offset, 1), expected)
 
     def test_zeros_beyond_the_end_of_the_disc(self):
-        pcm = read_pcm(6, 2)                        # last track, positive offset
+        pcm = read_pcm(6, 2)  # last track, positive offset
         assert len(pcm) == 150 * 588
         assert (pcm[-6:] == 0).all()
         assert pcm[-7] == 400 * 588
 
     def test_zeros_before_the_start_of_the_disc(self):
-        pcm = read_pcm(-6, 0)                       # first track, negative offset
+        pcm = read_pcm(-6, 0)  # first track, negative offset
         assert (pcm[:6] == 0).all()
         assert pcm[6] == 1
 
 
 class TestNaming:
-    @pytest.mark.parametrize('name, safe', [
-        ('AC/DC: Live?', 'AC_DC_ Live_'),
-        ('Trailing dots...', 'Trailing dots'),
-        ('No-break space\xa0.', 'No-break space'),
-        ('喜多郎', '喜多郎'),
-    ])
+    @pytest.mark.parametrize(
+        'name, safe',
+        [
+            ('AC/DC: Live?', 'AC_DC_ Live_'),
+            ('Trailing dots...', 'Trailing dots'),
+            ('No-break space\xa0.', 'No-break space'),
+            ('喜多郎', '喜多郎'),
+        ],
+    )
     def test_safe_name(self, name, safe):
         assert pr.safe_name(name) == safe
 
@@ -124,11 +127,20 @@ class TestNaming:
 
     def test_release_metadata(self, kitaro):
         release = {
-            'id': 'r1', 'title': 'Album', 'date': '1996',
+            'id': 'r1',
+            'title': 'Album',
+            'date': '1996',
             'artist-credit': [{'name': 'A', 'joinphrase': ' & '}, {'name': 'B'}],
-            'media': [{'position': 1, 'track-count': 9, 'discs': [{'id': kitaro.musicbrainz_id()}],
-                       'tracks': [{'id': f't{i}', 'title': f'Song {i}',
-                                   'recording': {'id': f'rec{i}'}} for i in range(1, 10)]}],
+            'media': [
+                {
+                    'position': 1,
+                    'track-count': 9,
+                    'discs': [{'id': kitaro.musicbrainz_id()}],
+                    'tracks': [
+                        {'id': f't{i}', 'title': f'Song {i}', 'recording': {'id': f'rec{i}'}} for i in range(1, 10)
+                    ],
+                }
+            ],
         }
         album, tracks = pr.release_metadata(release, kitaro)
         assert album['ALBUMARTIST'] == 'A & B'
@@ -140,10 +152,20 @@ class TestNaming:
 
 def two_disc_release(disc_ids):
     """Two 9-track discs; disc_ids[n] lists the disc IDs attached to disc n+1."""
-    return {'id': 'r', 'title': 'Set', 'artist-credit': [{'name': 'A'}], 'media': [
-        {'position': n + 1, 'track-count': 9, 'discs': [{'id': d} for d in ids],
-         'tracks': [{'title': f'D{n + 1} T{i}'} for i in range(1, 10)]}
-        for n, ids in enumerate(disc_ids)]}
+    return {
+        'id': 'r',
+        'title': 'Set',
+        'artist-credit': [{'name': 'A'}],
+        'media': [
+            {
+                'position': n + 1,
+                'track-count': 9,
+                'discs': [{'id': d} for d in ids],
+                'tracks': [{'title': f'D{n + 1} T{i}'} for i in range(1, 10)],
+            }
+            for n, ids in enumerate(disc_ids)
+        ],
+    }
 
 
 class TestDiscChoice:
@@ -184,18 +206,16 @@ def listing(folder):
 
 class TestOutput:
     def test_flac_round_trip_and_tags(self, tmp_path):
-        pcm = np.random.default_rng(3).integers(-32768, 32768, 588 * 75 * 2,
-                                                dtype=np.int64).astype('<i2').tobytes()
+        pcm = np.random.default_rng(3).integers(-32768, 32768, 588 * 75 * 2, dtype=np.int64).astype('<i2').tobytes()
         path = tmp_path / 't.flac'
-        pr.encode_flac(pcm, {'TITLE': 'Fata Morgana', 'ARTIST': '喜多郎',
-                             'TRACKNUMBER': '2', 'GENRE': ''}, path)
+        pr.encode_flac(pcm, {'TITLE': 'Fata Morgana', 'ARTIST': '喜多郎', 'TRACKNUMBER': '2', 'GENRE': ''}, path)
         back, rate = pr.soundfile.read(path, dtype='int16', always_2d=True)
         assert rate == 44100
         assert back.tobytes() == pcm
         tags = pr.mutagen.flac.FLAC(path)
         assert tags['ARTIST'] == ['喜多郎']
         assert tags['TRACKNUMBER'] == ['2']
-        assert 'GENRE' not in tags          # empty values are left out
+        assert 'GENRE' not in tags  # empty values are left out
 
     def test_new_album_appears_whole(self, tmp_path):
         staging = staged(tmp_path, {'01 A.flac': b'one', 'cover.jpg': b'img'})
@@ -222,7 +242,7 @@ class TestOutput:
         with pytest.raises(SystemExit, match='not overwriting'):
             pr.install_album(staging, folder)
         assert (folder / '01 A.flac').read_bytes() == b'old'
-        assert staging.exists()             # the rip is kept
+        assert staging.exists()  # the rip is kept
 
 
 class DamagedDrive(FakeDrive):
@@ -230,8 +250,7 @@ class DamagedDrive(FakeDrive):
     `noisy_reads` times each is read (forever if None). Every READ CD costs
     `cost` seconds on `clock`; sectors in `unreadable` fail."""
 
-    def __init__(self, sectors, bad_from, bad_to, clock, noisy_reads=None, cost=0.1,
-                 unreadable=()):
+    def __init__(self, sectors, bad_from, bad_to, clock, noisy_reads=None, cost=0.1, unreadable=()):
         super().__init__(sectors)
         self.bad = range(bad_from, bad_to)
         self.clock, self.noisy_reads, self.cost = clock, noisy_reads, cost
@@ -251,7 +270,7 @@ class DamagedDrive(FakeDrive):
                 n = self.reads_of[s] = self.reads_of.get(s, 0) + 1
                 if self.noisy_reads is None or n <= self.noisy_reads:
                     k = (s - lba) * pr.SECTOR
-                    out[k:k + 4] = self.rng.getrandbits(32).to_bytes(4, 'little')
+                    out[k : k + 4] = self.rng.getrandbits(32).to_bytes(4, 'little')
         return bytes(out)
 
     def flushes(self):
@@ -259,7 +278,7 @@ class DamagedDrive(FakeDrive):
         return sum(1 for lba, _ in self.calls if lba == 4000)
 
 
-TWO_TRACKS = pr.Toc([(1, 0), (2, 3000)], 6000)    # 40 s tracks
+TWO_TRACKS = pr.Toc([(1, 0), (2, 3000)], 6000)  # 40 s tracks
 
 
 @pytest.fixture
@@ -270,10 +289,12 @@ def clock():
 @pytest.fixture
 def verify(clock, logs):
     """Reads and verifies the first track of TWO_TRACKS; returns the reader and the result."""
+
     def verify(drive, patience):
         reader = pr.Reader(drive, TWO_TRACKS, 0, patience=patience, clock=clock)
         raw, window = reader.read_track(0)
         return reader, reader.verify_track(0, raw, window, logs.append)
+
     return verify
 
 
@@ -296,8 +317,8 @@ class TestDamagedDisc:
         _, v = verify(drive, patience=1)
         assert v.gave_up
         assert v.uncertain > 0
-        budget = pr.MIN_TRACK_BUDGET                        # the 40 s track gets the minimum
-        assert clock.now < budget + 2                       # stops within a read or two of it
+        budget = pr.MIN_TRACK_BUDGET  # the 40 s track gets the minimum
+        assert clock.now < budget + 2  # stops within a read or two of it
         assert len(v.raw) == 3000 * pr.SECTOR
         assert any('out of time' in line for line in logs)
 
@@ -308,15 +329,15 @@ class TestDamagedDisc:
         assert drive.flushes() == pr.REREAD_ROUNDS
 
     def test_unsettled_chunk_keeps_the_first_read_on_a_tie(self, clock, logs):
-        drive = DamagedDrive(6000, 26, 52, clock)           # one chunk, always noisy
+        drive = DamagedDrive(6000, 26, 52, clock)  # one chunk, always noisy
         reader = pr.Reader(drive, TWO_TRACKS, 0, patience=0, clock=clock)
         raw, window = reader.read_track(0)
         v = reader.verify_track(0, raw, window, logs.append)
         assert v.uncertain == 1
-        assert v.raw[26 * pr.SECTOR:52 * pr.SECTOR] == raw[26 * pr.SECTOR:52 * pr.SECTOR]
+        assert v.raw[26 * pr.SECTOR : 52 * pr.SECTOR] == raw[26 * pr.SECTOR : 52 * pr.SECTOR]
 
     def test_no_second_read_when_the_first_used_up_the_time(self, clock, logs):
-        drive = DamagedDrive(6000, 0, 0, clock, cost=10)    # very slow, not damaged
+        drive = DamagedDrive(6000, 0, 0, clock, cost=10)  # very slow, not damaged
         reader = pr.Reader(drive, TWO_TRACKS, 0, patience=1, clock=clock)
         raw, window = reader.read_track(0)
         calls = len(drive.calls)
@@ -328,7 +349,7 @@ class TestDamagedDisc:
     def test_unreadable_chunk_out_of_time_is_not_read_sector_by_sector(self, clock):
         drive = DamagedDrive(6000, 0, 0, clock, unreadable={30})
         reader = pr.Reader(drive, TWO_TRACKS, 0, patience=1, clock=clock)
-        reader.deadline = -1                                # already out of time
+        reader.deadline = -1  # already out of time
         data = reader._read_chunk(26, 26)
         assert data == bytes(26 * pr.SECTOR)
         assert reader.unreadable == 26
@@ -337,15 +358,16 @@ class TestDamagedDisc:
     def test_unreadable_chunk_in_time_loses_only_the_bad_sector(self, clock):
         drive = DamagedDrive(6000, 0, 0, clock, unreadable={30})
         reader = pr.Reader(drive, TWO_TRACKS, 0, patience=1, clock=clock)
-        data = reader._read_chunk(26, 26)                   # retried, then sector by sector
+        data = reader._read_chunk(26, 26)  # retried, then sector by sector
         assert reader.unreadable == 1
         assert len(drive.calls) == pr.CHUNK_ATTEMPTS + 26
-        assert data[:4 * pr.SECTOR] == FakeDrive(6000).read_cd(26, 4)
+        assert data[: 4 * pr.SECTOR] == FakeDrive(6000).read_cd(26, 4)
 
 
 def http_error(code, retry_after=None):
-    return urllib.error.HTTPError('https://example', code, 'Busy',
-                                  {'Retry-After': retry_after} if retry_after else {}, None)
+    return urllib.error.HTTPError(
+        'https://example', code, 'Busy', {'Retry-After': retry_after} if retry_after else {}, None
+    )
 
 
 def answers(*results):
@@ -357,6 +379,7 @@ def answers(*results):
         if isinstance(r, Exception):
             raise r
         return r
+
     return request
 
 
@@ -371,6 +394,7 @@ def find(kitaro, logs):
     """find_releases for the Kitaro disc, with MusicBrainz and GnuDB answering `mb` and
     `gnudb` (a list of releases, or an exception to raise). Returns what it found and
     how many of the two were asked."""
+
     def find(mb, gnudb, unknown_ok=False):
         calls = []
 
@@ -380,9 +404,12 @@ def find(kitaro, logs):
                 if isinstance(result, Exception):
                     raise result
                 return result
+
             return lookup
+
         found = pr.find_releases(kitaro, logs.append, unknown_ok, answering(mb), answering(gnudb))
         return found, len(calls)
+
     return find
 
 
@@ -396,7 +423,7 @@ class TestLookup:
     def test_retries_while_busy_then_succeeds(self, sleeps, logs):
         request = answers(http_error(503), http_error(429, '40'), {'releases': [1]})
         assert pr._retrying('MusicBrainz', request, (5, 15, 30), logs.append) == {'releases': [1]}
-        assert sleeps == [5, 40]                            # Retry-After asked for longer
+        assert sleeps == [5, 40]  # Retry-After asked for longer
         assert 'HTTP 503' in logs[0]
 
     def test_unavailable_when_retries_run_out(self, sleeps, logs):
@@ -432,17 +459,17 @@ class TestLookup:
         similar = mb_release(kitaro, 'fuzzy', this_disc=False)
         found, calls = find([similar], ['gnu'])
         assert calls == 2
-        assert found == ['gnu', dict(similar, similar=True)]    # an exact entry first
+        assert found == ['gnu', dict(similar, similar=True)]  # an exact entry first
         assert any('similar' in line for line in logs)
         found, _ = find([similar], [])
         assert found == [dict(similar, similar=True)]
-        assert 'similar' not in similar                         # the answer is not changed
+        assert 'similar' not in similar  # the answer is not changed
 
     def test_pick_release(self, kitaro):
         exact = mb_release(kitaro, 'exact')
         fuzzy = dict(mb_release(kitaro, 'fuzzy', this_disc=False), similar=True)
         assert pr.pick_release([fuzzy, exact]) is exact
-        assert pr.pick_release([fuzzy]) is None             # similar timings are never used unasked
+        assert pr.pick_release([fuzzy]) is None  # similar timings are never used unasked
         assert pr.pick_release([fuzzy], '1') is fuzzy
         assert pr.pick_release([exact, fuzzy], 'fuzzy') is fuzzy
 
@@ -454,7 +481,7 @@ class TestLookup:
 
     def test_own_tags_win_over_any_release(self, kitaro):
         assert pr.pick_release([mb_release(kitaro, 'exact')], own_tags=True) is None
-        with pytest.raises(SystemExit, match='not both'):   # refused before the drive is touched
+        with pytest.raises(SystemExit, match='not both'):  # refused before the drive is touched
             pr.main(['--release', '1', '--artist', 'A', '--album', 'B'])
 
     def test_gnudb_when_musicbrainz_is_down(self, find, logs):
@@ -480,8 +507,13 @@ class TestLookup:
 
 def xmcd_entry(dtitle, titles, **extra):
     """GnuDB's answer to `cddb read`, as lines."""
-    lines = ['210 newage 7a0a6f09 CD database entry follows (until terminating `.\')',
-             '# xmcd', '#', 'DISCID=7a0a6f09', f'DTITLE={dtitle}']
+    lines = [
+        "210 newage 7a0a6f09 CD database entry follows (until terminating `.')",
+        '# xmcd',
+        '#',
+        'DISCID=7a0a6f09',
+        f'DTITLE={dtitle}',
+    ]
     lines += [f'{k}={v}' for k, v in extra.items()]
     lines += [f'TTITLE{i}={t}' for i, t in enumerate(titles)]
     return lines + ['EXTD=', '.']
@@ -491,14 +523,20 @@ class TestGnuDB:
     def test_query_command(self, kitaro):
         parts = pr.cddb_query_command(kitaro).split()
         assert parts[:4] == ['cddb', 'query', f'{kitaro.cddb_id():08x}', '9']
-        assert parts[4] == '183'                            # 33 + 150
+        assert parts[4] == '183'  # 33 + 150
         assert int(parts[-1]) == (kitaro.leadout + 150) // 75
 
     def test_parse_query(self):
-        assert pr.parse_cddb_query(['200 newage 7a0a6f09 Kitaro / Tunhuang']) == \
-            ([('newage', '7a0a6f09', 'Kitaro / Tunhuang')], [])
-        lines = ['210 Found exact matches, list follows (until terminating `.\')',
-                 'newage 7a0a6f09 Kitaro / Tunhuang', 'misc 7a0a6f09 Kitaro / Tun Huang', '.']
+        assert pr.parse_cddb_query(['200 newage 7a0a6f09 Kitaro / Tunhuang']) == (
+            [('newage', '7a0a6f09', 'Kitaro / Tunhuang')],
+            [],
+        )
+        lines = [
+            "210 Found exact matches, list follows (until terminating `.')",
+            'newage 7a0a6f09 Kitaro / Tunhuang',
+            'misc 7a0a6f09 Kitaro / Tun Huang',
+            '.',
+        ]
         exact, inexact = pr.parse_cddb_query(lines)
         assert [m[0] for m in exact] == ['newage', 'misc']
         assert inexact == []
@@ -511,15 +549,15 @@ class TestGnuDB:
     def test_xmcd_to_tags(self, kitaro):
         titles = ['Silk Road', 'Fata Morgana', 'Dunhuang / Mogao'] + [f'Song {i}' for i in range(4, 10)]
         lines = xmcd_entry('Kitaro / Tunhuang', titles, DYEAR='1996', DGENRE='New Age')
-        lines.insert(-2, 'TTITLE8=, continued')             # a long title goes on the next line
+        lines.insert(-2, 'TTITLE8=, continued')  # a long title goes on the next line
         entry = pr.parse_xmcd(lines)
         assert entry['TTITLE8'] == 'Song 9, continued'
         release = pr.xmcd_release(entry, 'newage', '7a0a6f09', kitaro)
         album, tracks = pr.release_metadata(release, kitaro)
         assert (album['ALBUMARTIST'], album['ALBUM']) == ('Kitaro', 'Tunhuang')
         assert (album['DATE'], album['GENRE']) == ('1996', 'New Age')
-        assert album['MUSICBRAINZ_ALBUMID'] == ''           # not a MusicBrainz release
-        assert tracks[2]['TITLE'] == 'Dunhuang / Mogao'     # not split: one artist
+        assert album['MUSICBRAINZ_ALBUMID'] == ''  # not a MusicBrainz release
+        assert tracks[2]['TITLE'] == 'Dunhuang / Mogao'  # not split: one artist
         assert tracks[2]['ARTIST'] == 'Kitaro'
         assert release['id'] == 'gnudb:newage/7a0a6f09'
 
@@ -531,8 +569,7 @@ class TestGnuDB:
     def test_hello_from_an_email_address(self):
         assert pr.gnudb_hello({'gnudb_email': 'me@example.org'}) == f'me example.org {pr.GNUDB_CLIENT}'
 
-    @pytest.mark.parametrize('config', [{}, {'gnudb_email': ''}, {'gnudb_email': 'me'},
-                                        {'gnudb_email': 'a b@c'}])
+    @pytest.mark.parametrize('config', [{}, {'gnudb_email': ''}, {'gnudb_email': 'me'}, {'gnudb_email': 'a b@c'}])
     def test_no_hello_without_a_usable_email_address(self, config):
         assert pr.gnudb_hello(config) is None
 
@@ -544,9 +581,12 @@ class TestGnuDB:
     def test_refusal_dressed_as_a_match(self, parse):
         # What GnuDB really answers to a hello it does not accept, to `cddb query`
         # and `cddb read` alike (2026-11-21).
-        lines = ["210 Found exact matches, list follows (until terminating `.')",
-                 'data 3509526 500 Unknown application / developer email for platter-rip 1.0 '
-                 'see https://gnudb.org/howtognudb.php', '.']
+        lines = [
+            "210 Found exact matches, list follows (until terminating `.')",
+            'data 3509526 500 Unknown application / developer email for platter-rip 1.0 '
+            'see https://gnudb.org/howtognudb.php',
+            '.',
+        ]
         with pytest.raises(pr.Unavailable, match='Unknown application'):
             parse(lines)
 
@@ -557,10 +597,12 @@ class TestGnuDB:
     def test_titles_that_look_like_codes_are_not_refusals(self):
         entry = pr.parse_xmcd(xmcd_entry('Band / 500 Miles', ['Song 500 Miles away', '404 Not Found']))
         assert entry['TTITLE1'] == '404 Not Found'
-        assert pr.parse_cddb_query(['210 Found', 'rock 12345678 The 500 / Best of', '.'])[0] == \
-            [('rock', '12345678', 'The 500 / Best of')]
-        assert pr.parse_cddb_query(['210 Found', 'rock 4e0b2a0c 400 Blows / Black Rabbit', '.'])[0] == \
-            [('rock', '4e0b2a0c', '400 Blows / Black Rabbit')]
+        assert pr.parse_cddb_query(['210 Found', 'rock 12345678 The 500 / Best of', '.'])[0] == [
+            ('rock', '12345678', 'The 500 / Best of')
+        ]
+        assert pr.parse_cddb_query(['210 Found', 'rock 4e0b2a0c 400 Blows / Black Rabbit', '.'])[0] == [
+            ('rock', '4e0b2a0c', '400 Blows / Black Rabbit')
+        ]
 
     def test_only_a_newline_ends_a_line(self, monkeypatch):
         # U+0085 is what Windows-1252's "…" becomes when read as Latin-1.
@@ -586,19 +628,17 @@ class TestBackup:
     def test_which_command(self):
         config = {'backup_command': 'rclone copy %s remote:'}
         assert pr.chosen_backup(config) == 'rclone copy %s remote:'
-        assert pr.chosen_backup(config, 'other %s') == 'other %s'       # --backup wins
-        assert pr.chosen_backup(config, off=True) is None               # --no-backup
+        assert pr.chosen_backup(config, 'other %s') == 'other %s'  # --backup wins
+        assert pr.chosen_backup(config, off=True) is None  # --no-backup
         assert pr.chosen_backup(config, 'other %s', off=True) is None
 
-    @pytest.mark.parametrize('config', [{}, {'backup_command': ''}, {'backup_command': '  '},
-                                        {'backup_command': None}])
+    @pytest.mark.parametrize('config', [{}, {'backup_command': ''}, {'backup_command': '  '}, {'backup_command': None}])
     def test_no_command_configured(self, config):
         assert pr.chosen_backup(config) is None
 
     def test_placeholders_become_single_arguments(self):
         argv = pr.backup_argv('rclone copy %s onedrive:Musiikki/%r --progress', FOLDER, MUSIC)
-        assert argv == ['rclone', 'copy', FOLDER, "onedrive:Musiikki/Guns N' Roses/Use Your Illusion I",
-                        '--progress']
+        assert argv == ['rclone', 'copy', FOLDER, "onedrive:Musiikki/Guns N' Roses/Use Your Illusion I", '--progress']
 
     def test_quotes_and_percent_signs(self):
         argv = pr.backup_argv('"my backup" --tag=%%s --name="x %r" 50% %d', FOLDER, MUSIC + '/')
@@ -620,7 +660,7 @@ class TestBackup:
     def test_run_without_the_command(self, logs):
         assert not pr.run_backup(['/no/such/backup-tool', 'x'], logs.append)
         assert 'FAILED' in logs[-1]
-        assert '/no/such/backup-tool x' in logs[-1]                    # how to retry
+        assert '/no/such/backup-tool x' in logs[-1]  # how to retry
 
     def test_backup_and_no_backup_are_exclusive(self, capsys):
         with pytest.raises(SystemExit):
