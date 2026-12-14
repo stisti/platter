@@ -510,6 +510,16 @@ fails and reported with the seed that found it. Each run uses a new seed;
 (the default is 100 per rule). The generators of library data are in
 `test/helpers/arbitrary.mjs`.
 
+The ripper and the year tool have property tests too
+(`scripts/rip/test_*_properties.py`, with
+[Hypothesis](https://hypothesis.readthedocs.io/), part of `npm run test:rip`).
+For example: a track the ripper calls clean is exactly what the disc holds,
+however the drive misreads; a disc's table of contents and its Windows Media
+Player MCDI give the same disc ID; a GnuDB entry reads back with the titles it
+was sent; a written plan reads back row for row. A failure prints the
+simplest failing input and a `@reproduce_failure(...)` line to paste above
+the test to repeat it; `PROPERTY_RUNS=5000` works there too.
+
 The browser tests need a Chromium: one downloaded by Playwright
 (`npx playwright-core install chromium`), a system one, or `CHROME_PATH=…`;
 without one they are skipped (in CI, where `CI` is set, they fail instead). They
