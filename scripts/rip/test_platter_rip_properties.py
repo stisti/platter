@@ -18,7 +18,8 @@ from hypothesis.extra import numpy as nps
 sys.path.insert(0, os.path.dirname(__file__))
 import property_settings  # noqa: E402,F401
 import platter_rip as pr  # noqa: E402
-from test_platter_rip import FakeDrive, reference_checksums  # noqa: E402
+from strategies import discs, read_toc_response, toc_of_lengths  # noqa: E402
+from test_platter_rip import Clock, FakeDrive, reference_checksums  # noqa: E402
 
 SPS = pr.SAMPLES_PER_SECTOR
 u32 = st.integers(0, 2**32 - 1)
@@ -26,44 +27,6 @@ u32 = st.integers(0, 2**32 - 1)
 
 # --------------------------------------------------------------------------
 # Table of contents
-
-AUDIO_CONTROLS = [0x0, 0x1, 0x2, 0x8, 0x9]  # bit 0x1: pre-emphasis; bit 0x4 clear: audio
-DATA_CONTROLS = [0x4, 0x6]
-
-
-@st.composite
-def discs(draw, leading_data=st.booleans(), trailing_data=st.booleans()):
-    """(READ TOC entries [(number, control, lba)] with the lead-out last, the audio Toc they describe).
-
-    Audio tracks, maybe after a data track 1 (a mixed-mode CD), maybe followed
-    by a data session (an Enhanced CD: 11,400 sectors after the audio ends).
-    """
-    leading_data = draw(leading_data)
-    trailing_data = draw(trailing_data)
-    audio = draw(st.integers(1, 99 - leading_data - trailing_data))
-    starts = [draw(st.integers(0, 100))]
-    for _ in range(leading_data + audio):
-        starts.append(starts[-1] + draw(st.integers(1, 45000)))
-    *starts, audio_end = starts
-    entries = [(n, draw(st.sampled_from(DATA_CONTROLS if leading_data and n == 1 else AUDIO_CONTROLS)), lba)
-               for n, lba in enumerate(starts, 1)]
-    disc_end = audio_end
-    if trailing_data:
-        entries.append((len(entries) + 1, draw(st.sampled_from(DATA_CONTROLS)), audio_end + 11400))
-        disc_end = audio_end + 11400 + draw(st.integers(1, 45000))
-    entries.append((0xaa, 0, disc_end))
-    audio_tracks = [(n, c, lba) for n, c, lba in entries[:-1] if not c & 0x4]
-    toc = pr.Toc([(n, lba) for n, _, lba in audio_tracks], audio_end,
-                 preemphasis=[n for n, c, _ in audio_tracks if c & 0x1])
-    return entries, toc
-
-
-def read_toc_response(entries):
-    """What the drive answers to READ TOC format 0."""
-    body = b''.join(struct.pack('>BBBBi', 0, 0x10 | control, number, 0, lba)
-                    for number, control, lba in entries)
-    return struct.pack('>HBB', len(body) + 2, entries[0][0], entries[-2][0]) + body
-
 
 class TocProperties(unittest.TestCase):
     @given(discs())
@@ -111,12 +74,12 @@ class AccurateRipProperties(unittest.TestCase):
                 return None                                # the track would stick out of what was read
             return pr.accuraterip_checksums(raw[s:s + length], False, False)[0]
 
-        offsets = range(-search, search + 1)
-        wanted = {crc_at(k) for k in data.draw(st.lists(st.sampled_from(offsets)), 'pressed at')}
+        crcs = {k: crc_at(k) for k in range(-search, search + 1)}
+        wanted = {crcs[k] for k in data.draw(st.lists(st.sampled_from(list(crcs))), 'pressed at')}
         wanted |= set(data.draw(st.lists(u32), 'other pressings'))
         wanted.discard(None)
         self.assertEqual(pr.find_offset_candidates(raw, base, length, wanted, search),
-                         [k for k in offsets if crc_at(k) in wanted])
+                         [k for k, crc in crcs.items() if crc in wanted])
 
     @given(st.lists(st.lists(st.tuples(st.integers(0, 255), u32, u32), max_size=99)))
     def test_dbar_files_read_back(self, pressings):
@@ -128,17 +91,9 @@ class AccurateRipProperties(unittest.TestCase):
 # --------------------------------------------------------------------------
 # Reading
 
-@st.composite
-def small_discs(draw):
-    """A Toc of 1-3 short tracks; FakeDrive's sample n holds n + 1.
-
-    At least 4 sectors each: longer than any offset below, as a real track
-    (at least 4 seconds, 300 sectors) is longer than any real offset."""
-    lengths = draw(st.lists(st.integers(4, 80), min_size=1, max_size=3))
-    starts = [0]
-    for n in lengths:
-        starts.append(starts[-1] + n)
-    return pr.Toc([(i + 1, s) for i, s in enumerate(starts[:-1])], starts[-1])
+# A disc of 1-3 short tracks; FakeDrive's sample n holds n + 1. At least 4 sectors each:
+# longer than any offset below, as a real track (4 seconds, 300 sectors) is longer than any real offset.
+small_discs = st.lists(st.integers(4, 80), min_size=1, max_size=3).map(toc_of_lengths)
 
 
 offsets = st.integers(-3 * SPS, 3 * SPS)    # real drives: a few hundred samples, either way
@@ -149,14 +104,6 @@ def what_the_track_holds(toc, i, offset):
     start, end = toc.span(i)
     n = np.arange(start * SPS + offset, end * SPS + offset)
     return np.where((n >= 0) & (n < toc.leadout * SPS), n + 1, 0).astype('<u4').tobytes()
-
-
-class Clock:
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self):
-        return self.now
 
 
 class SpoilingDrive(FakeDrive):
@@ -174,11 +121,11 @@ class SpoilingDrive(FakeDrive):
         if self.scratched & set(range(lba, lba + count)):
             raise pr.ScsiError('read failed: scratch')
         good = super().read_cd(lba, count)
-        fault = self.data.draw(st.integers(0, 15))           # mostly 0-13: a good read
-        if fault < 14:
+        fault = self.data.draw(st.sampled_from(['none'] * 14 + ['noise', 'failure']))
+        if fault == 'none':
             return good
         self.spoiled += 1
-        if fault == 15:
+        if fault == 'failure':
             raise pr.ScsiError('read failed')
         at = self.data.draw(st.integers(0, count - 1)) * pr.SECTOR
         noise = struct.pack('<I', 0x80000000 + self.spoiled) * (pr.SECTOR // 4)   # never the disc's own data
@@ -186,14 +133,14 @@ class SpoilingDrive(FakeDrive):
 
 
 class ReaderProperties(unittest.TestCase):
-    @given(small_discs(), offsets, st.data())
+    @given(small_discs, offsets, st.data())
     def test_a_read_is_the_track_moved_by_the_drive_offset(self, toc, offset, data):
         i = data.draw(st.integers(0, len(toc.tracks) - 1), 'track')
         reader = pr.Reader(FakeDrive(toc.leadout), toc, offset)
         raw, window = reader.read_track(i)
         self.assertEqual(reader.track_pcm(i, raw, window), what_the_track_holds(toc, i, offset))
 
-    @given(small_discs(), offsets, st.sampled_from([0, 1.0]), st.sampled_from([0, 5, 30]), st.data())
+    @given(small_discs, offsets, st.sampled_from([0, 1.0]), st.sampled_from([0, 5, 30]), st.data())
     def test_a_track_reported_clean_is_exactly_what_the_disc_holds(self, toc, offset, patience, step, data):
         """The rip may fail to get a track right, but it must never say so when it didn't:
         "no unsettled chunks and no unreadable sectors" has to mean the audio is right."""
@@ -207,12 +154,12 @@ class ReaderProperties(unittest.TestCase):
             raw, window = reader.read_track(i)
             verified = reader.verify_track(i, raw, window, log=lambda msg: None)
         self.assertEqual(len(verified.raw), len(raw))
-        pcm = reader.track_pcm(i, verified.raw, window)
+        pcm, perfect = reader.track_pcm(i, verified.raw, window), what_the_track_holds(toc, i, offset)
         if verified.uncertain == 0 and reader.unreadable == 0:
-            self.assertEqual(pcm, what_the_track_holds(toc, i, offset), 'reported clean, but wrong')
+            self.assertEqual(pcm, perfect, 'reported clean, but wrong')
         if drive.spoiled == 0 and not scratched:
             self.assertEqual((verified.differing, verified.uncertain, reader.unreadable), (0, 0, 0))
-            self.assertEqual(pcm, what_the_track_holds(toc, i, offset))
+            self.assertEqual(pcm, perfect)
 
 
 # --------------------------------------------------------------------------
@@ -242,17 +189,16 @@ class NameProperties(unittest.TestCase):
 tricky = st.text(st.sampled_from('ab /\'"\\$*;\t\nrs'), max_size=6) | st.text(max_size=6)
 # Parts of one word of the command: plain text, or a placeholder.
 parts = st.one_of(tricky.filter(lambda t: '%' not in t), st.sampled_from(['%s', '%r', '%%', '%d']))
+folder_names = tricky.map(pr.safe_name)
 
 
 class BackupProperties(unittest.TestCase):
     @given(st.lists(st.lists(parts, max_size=4), min_size=1, max_size=4),
-           st.lists(tricky.map(pr.safe_name), min_size=1, max_size=3), tricky.map(pr.safe_name),
-           st.lists(tricky.map(pr.safe_name), max_size=2))
-    def test_each_word_stays_one_argument_with_only_its_placeholders_filled_in(self, words, dest_parts,
-                                                                               artist, album):
-        dest = '/' + '/'.join(dest_parts)
-        folder = os.path.join(dest, artist, *album)
-        filled = {'%s': folder, '%r': os.path.relpath(folder, dest), '%%': '%', '%d': '%d'}
+           st.lists(folder_names, min_size=1, max_size=3), st.lists(folder_names, min_size=1, max_size=3))
+    def test_each_word_stays_one_argument_with_only_its_placeholders_filled_in(self, words, dest, inside):
+        dest = '/' + '/'.join(dest)
+        folder = os.path.join(dest, *inside)
+        filled = {'%s': folder, '%r': os.path.relpath(folder, dest), '%%': '%'}   # other "%x" stay as they are
         command = shlex.join(''.join(word) for word in words)
         self.assertEqual(pr.backup_argv(command, folder, dest),
                          [''.join(filled.get(p, p) for p in word) for word in words])

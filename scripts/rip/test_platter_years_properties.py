@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import property_settings  # noqa: E402,F401
 import platter_rip as pr  # noqa: E402
 import platter_years as py  # noqa: E402
-from test_platter_rip_properties import discs, read_toc_response  # noqa: E402
+from strategies import discs, read_toc_response  # noqa: E402
 from test_platter_years import mcdi_of  # noqa: E402
 
 # Text as a tag may hold it: anything UTF-8 can carry, without blanks at the ends (read_file strips them).
@@ -43,8 +43,8 @@ class McdiProperties(unittest.TestCase):
     def test_whatever_is_taken_for_an_mcdi_writes_back_as_itself(self, data):
         values = data.draw(st.lists(st.integers(0, 0x60000), max_size=8)
                            | st.lists(st.integers(0, 0x60000), min_size=2, max_size=8).map(sorted), 'values')
-        count = data.draw(st.just(len(values) - 2) | st.integers(-1, 100), 'track count')
-        text = '+'.join('%X' % v for v in [count] + values) if count >= 0 else '+'.join('%X' % v for v in values)
+        count = data.draw(st.just(len(values) - 2) | st.integers(0, 100) | st.none(), 'track count')
+        text = '+'.join('%X' % v for v in ([] if count is None else [count]) + values)
         toc = py.toc_from_mcdi(text)
         if toc is not None:
             self.assertEqual(mcdi_of(toc), text)
@@ -57,15 +57,16 @@ class McdiProperties(unittest.TestCase):
             self.assertTrue(starts[0] >= 0 and all(a < b for a, b in zip(starts, starts[1:])), text)
 
 
+# A title with something fold() keeps, on one line: like app/js/tags.js, the year tool
+# takes a disc suffix only off a title without a line break.
+titles = st.builds('{}{}'.format, tag_text.map(lambda t: t.replace('\n', ' ')), st.text('aé1', min_size=1))
+
+
 class TextProperties(unittest.TestCase):
     @given(st.text())
     def test_fold_is_a_normal_form(self, s):
         """Folding twice changes nothing more: a folded name compares as itself."""
         self.assertEqual(py.fold(py.fold(s)), py.fold(s))
-
-    def test_the_various_artists_names_are_folded(self):
-        for name in py.VARIOUS:
-            self.assertEqual(py.fold(name), name)
 
     @given(tag_text, tag_text)
     def test_artists_match_either_way_round(self, a, b):
@@ -75,7 +76,7 @@ class TextProperties(unittest.TestCase):
     def test_an_artist_matches_itself_if_it_has_a_name(self, a):
         self.assertEqual(py.artists_match(a, a), bool(py.fold(a)))
 
-    @given(tag_text.filter(py.fold), st.sampled_from(['[Disc {}]', '(Disc {})', '(CD{})', ' [disk {}]']),
+    @given(titles, st.sampled_from(['[Disc {}]', '(Disc {})', '(CD{})', ' [disk {}]']),
            st.integers(1, 20))
     def test_our_title_with_a_disc_number_matches_theirs_without(self, title, suffix, n):
         self.assertTrue(py.titles_match(title + ' ' + suffix.format(n), title))

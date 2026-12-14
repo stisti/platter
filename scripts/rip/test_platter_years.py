@@ -84,6 +84,10 @@ class TextTest(unittest.TestCase):
         self.assertFalse(py.artists_match('Various Artists', 'Queen'))
         self.assertFalse(py.artists_match('Peter Gabriel', 'Queen'))
 
+    def test_the_various_artists_names_are_folded(self):
+        for name in py.VARIOUS:
+            self.assertEqual(py.fold(name), name)
+
     def test_search_title_takes_the_itunes_type_suffix_off(self):
         self.assertEqual(py.search_title('Something That You Said - EP'), ('Something That You Said', 'EP'))
         self.assertEqual(py.search_title('Hey - Single'), ('Hey', 'Single'))

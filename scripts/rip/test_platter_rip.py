@@ -10,6 +10,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
 import platter_rip as pr  # noqa: E402
+from strategies import read_toc_response  # noqa: E402
 
 # READ TOC response of a real disc (Kitaro, Tunhuang), as the drive returned it.
 KITARO_TOC = bytes.fromhex(
@@ -67,10 +68,7 @@ class TocTest(unittest.TestCase):
 
     def test_enhanced_cd(self):
         # Audio tracks 1-2, data track 3 in a second session.
-        entries = [(1, 0x10, 0), (2, 0x10, 20000), (3, 0x14, 60000), (0xaa, 0x14, 90000)]
-        data = b'\x00\x22\x01\x03' + b''.join(
-            bytes([0, c, n, 0]) + struct.pack('>i', lba) for n, c, lba in entries)
-        toc = pr.parse_toc(data)
+        toc = pr.parse_toc(read_toc_response([(1, 0, 0), (2, 0, 20000), (3, 4, 60000), (0xaa, 4, 90000)]))
         self.assertEqual(toc.tracks, [(1, 0), (2, 20000)])
         self.assertEqual(toc.leadout, 60000 - 11400)
         self.assertEqual(toc.data_tracks, [(3, 60000)])

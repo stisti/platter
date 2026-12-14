@@ -970,7 +970,8 @@ _UNTIDY_END = re.compile(r'[\s.]+$')      # blanks of any kind (also U+00A0, U+3
 
 def safe_name(name, limit=120):
     """A file/folder name that FAT/exFAT/NTFS and ChromeOS all accept."""
-    name = _UNTIDY_END.sub('', _UNSAFE.sub('_', name).lstrip()) or '_'
+    name = _UNSAFE.sub('_', name).lstrip()
+    name = _UNTIDY_END.sub('', name) or '_'
     if len(name.encode()) > limit:
         name = _UNTIDY_END.sub('', name.encode()[:limit].decode(errors='ignore')) or '_'
     return name
