@@ -347,7 +347,8 @@ been copied to the music folder: put it in `~/.config/platter-rip.json` as
   backup. Without a `backup_command` (and no `--backup`) nothing is backed up.
 - `--info` and `--find-offset` rip nothing, so they back nothing up.
 
-Tests for the ripper: `npm run test:rip`.
+Tests for the ripper: `npm run test:rip` (pytest; for example
+`npm run test:rip -- -k gnudb` runs only the tests whose names match).
 
 ### Original release years for older rips
 
