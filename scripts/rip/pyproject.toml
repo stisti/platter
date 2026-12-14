@@ -22,6 +22,5 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-# The tests are unittest.TestCase classes; pytest runs them unchanged.
-# New tests may be plain functions with assert and pytest fixtures.
 testpaths = ["."]
+pythonpath = ["."]
