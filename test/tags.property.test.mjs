@@ -55,8 +55,11 @@ test('MP3: ID3v2 text frames read back as written, in every version and text enc
   // taggers write them), where 0x80-0x9F are other characters.
   const latin1 = fc.string({ unit: fc.oneof(fc.integer({ min: 0x20, max: 0x7e }), fc.integer({ min: 0xa0, max: 0xff })).map((c) => String.fromCharCode(c)), minLength: 1, maxLength: 20 })
     .filter((v) => v.trim() !== '');
-  const frameArb = fc.constantFrom(0, 1, 3).chain((encoding) =>
-    fc.record({ encoding: fc.constant(encoding), text: encoding === 0 ? latin1 : valueArb }));
+  const frameArb = fc.oneof(
+    fc.record({ encoding: fc.constant(0), text: latin1 }),
+    fc.record({ encoding: fc.constant(1), text: valueArb }),
+    fc.record({ encoding: fc.constant(3), text: valueArb }),
+  );
   const tagArb = fc.record({
     version: fc.constantFrom(3, 4),
     frames: fc.dictionary(fc.constantFrom(...Object.keys(FRAMES)), frameArb, { maxKeys: 4 }),

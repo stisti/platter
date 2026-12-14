@@ -232,6 +232,22 @@ function notFound(name) {
 }
 
 /**
+ * A tree for fakeDirectory from [path, file value] pairs (a Map, or
+ * Object.entries of one): treeOf([['Artist/Album/01 - Song.flac', bytes]]).
+ * A later pair for the same path replaces an earlier one.
+ */
+export function treeOf(files) {
+  const tree = {};
+  for (const [path, value] of files) {
+    const parts = path.split('/');
+    let dir = tree;
+    for (const part of parts.slice(0, -1)) dir = dir[part] ??= {};
+    dir[parts.at(-1)] = value;
+  }
+  return tree;
+}
+
+/**
  * A stand-in for FileSystemDirectoryHandle over a plain object tree:
  *   fakeDirectory({ 'Artist': { 'Album': { '01 - Song.flac': bytes } } })
  * File values are Uint8Array contents, or `{ data, lastModified }`.

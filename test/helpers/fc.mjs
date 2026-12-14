@@ -27,7 +27,7 @@ const ALNUM = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012345678
  * the context, ligatures, unusual spaces, punctuation, other scripts and
  * characters outside the Basic Multilingual Plane (two UTF-16 code units).
  */
-export const TRICKY = [
+const TRICKY = [
   ' ', '  ', '\t', ' ', ' ', '　', '﻿',
   '.', ',', "'", '’', '`', '´', '-', '_', '/', '(', ')', '[', ']', '&', ';', '=', '!', '?', '"',
   'é', 'é', 'Å', 'Å', 'ö', 'ä', 'ß', 'ẞ', 'İ', 'ı',

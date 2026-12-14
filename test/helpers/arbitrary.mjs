@@ -10,10 +10,10 @@
 import { makeTrack } from '../../app/js/tags.js';
 import fc from './fc.mjs';
 
-export const ARTISTS = ['ABBA', 'abba', 'The Band', 'Band', 'Björk', 'Björk', 'Sade', 'Sade feat. Ray', 'Unknown artist'];
-export const ALBUMS = ['Gold', 'gold ', 'Arrival', 'Debut', 'Live [Disc 2]', 'Hits (CD 1)', 'Hits', 'Unknown album (1.1.2000 12.00.00)'];
-export const TITLES = ['Intro', 'intro', 'Waterloo', "Don't Stop", 'Track 3', 'Hyperballad', 'Smooth Operator', 'U.S.A.'];
-export const GENRES = ['Pop', 'pop', 'Rock', 'Classic Rock', 'Jazz;Pop', 'Unknown genre', 'Elektroninen'];
+const ARTISTS = ['ABBA', 'abba', 'The Band', 'Band', 'Björk', 'Björk', 'Sade', 'Sade feat. Ray', 'Unknown artist'];
+const ALBUMS = ['Gold', 'gold ', 'Arrival', 'Debut', 'Live [Disc 2]', 'Hits (CD 1)', 'Hits', 'Unknown album (1.1.2000 12.00.00)'];
+const TITLES = ['Intro', 'intro', 'Waterloo', "Don't Stop", 'Track 3', 'Hyperballad', 'Smooth Operator', 'U.S.A.'];
+const GENRES = ['Pop', 'pop', 'Rock', 'Classic Rock', 'Jazz;Pop', 'Unknown genre', 'Elektroninen'];
 const FOLDERS = ['ABBA', 'The Band', 'Björk', 'Compilations', 'Music'];
 const FORMATS = ['flac', 'm4a', 'mp3'];
 
@@ -23,7 +23,7 @@ const sometimes = (arb) => orNull(arb, 1, 3);
 const rarely = (arb) => orNull(arb, 2, 3);
 
 /** Tags as a parser returns them: TAG -> [value]. Any of them may be missing. */
-export const tagsArb = fc
+const tagsArb = fc
   .record({
     TITLE: sometimes(fc.constantFrom(...TITLES)),
     ARTIST: sometimes(fc.constantFrom(...ARTISTS)),
@@ -39,7 +39,7 @@ export const tagsArb = fc
   .map((fields) => Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null).map(([k, v]) => [k, [v]])));
 
 /** One audio file: where it is, what its tags say (none, for a file without tags), its size and time. */
-export const fileArb = fc.record({
+const fileArb = fc.record({
   dir: fc.tuple(fc.constantFrom(...FOLDERS), fc.constantFrom('Gold', 'Arrival', 'Debut', 'Hits', 'CD1', 'CD2')),
   disc: rarely(fc.constantFrom('CD1', 'Disc 2')),
   trackNo: fc.integer({ min: 1, max: 4 }),
@@ -55,7 +55,7 @@ const pathOf = ({ dir, disc, trackNo, title, fmt }) =>
   [...dir, ...(disc ? [disc] : []), `${String(trackNo).padStart(2, '0')} - ${title}.${fmt}`].join('/');
 
 /** The track record makeTrack() makes of a generated file. */
-export function recordOf(file) {
+function recordOf(file) {
   const { tags, size, mtime, duration } = file;
   return makeTrack(pathOf(file), { size, mtime }, tags ? { tags, duration } : null);
 }

@@ -12,7 +12,7 @@ import { syncLibrary } from '../app/js/sync.js';
 import { emptyLibrary } from '../app/js/library.js';
 import { readTrack } from '../app/js/tags.js';
 import fc from './helpers/fc.mjs';
-import { buildFlac, fakeDirectory } from './helpers/media.mjs';
+import { buildFlac, fakeDirectory, treeOf } from './helpers/media.mjs';
 import { memoryTrackStore } from './helpers/trackstore.mjs';
 
 const POOL = [];
@@ -23,15 +23,11 @@ for (const artist of ['A', 'B']) {
 }
 
 /** A music folder as a tree for fakeDirectory, from path -> {title, mtime}. */
-function treeOf(files) {
-  const tree = {};
-  for (const [path, { title, mtime }] of files) {
-    const parts = path.split('/');
-    let dir = tree;
-    for (const part of parts.slice(0, -1)) dir = dir[part] ??= {};
-    dir[parts.at(-1)] = { data: buildFlac({ tags: { TITLE: title, ARTIST: parts[0], ALBUM: parts[1] } }), lastModified: mtime };
-  }
-  return tree;
+function folderOf(files) {
+  return treeOf([...files].map(([path, { title, mtime }]) => {
+    const [ARTIST, ALBUM] = path.split('/');
+    return [path, { data: buildFlac({ tags: { TITLE: title, ARTIST, ALBUM } }), lastModified: mtime }];
+  }));
 }
 
 /**
@@ -72,7 +68,7 @@ test('a sync never loses a track to a vanishing drive, and otherwise matches the
     const old = new Map(before.map((path) => [path, { title: `old ${path}`, mtime: 1000 }]));
     const store = memoryTrackStore();
     let lib = emptyLibrary();
-    const first = await syncLibrary({ lib, root: fakeDirectory(treeOf(old)), store, readTrack, buildCovers: async () => {}, onLibrary: (l) => (lib = l) });
+    const first = await syncLibrary({ lib, root: fakeDirectory(folderOf(old)), store, readTrack, buildCovers: async () => {}, onLibrary: (l) => (lib = l) });
     assert.equal(first.status, 'done');
 
     // The drive now.
@@ -91,7 +87,7 @@ test('a sync never loses a track to a vanishing drive, and otherwise matches the
     let shown = null;
     const outcome = await syncLibrary({
       lib,
-      root: fakeDirectory(plug.wrap(treeOf(now)), 'Music', /** @type {any} */ (drive)),
+      root: fakeDirectory(plug.wrap(folderOf(now)), 'Music', /** @type {any} */ (drive)),
       store,
       quiet,
       isAlive: async () => !drive.unplugged,

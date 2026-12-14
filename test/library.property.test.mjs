@@ -14,6 +14,9 @@ import fc, { text } from './helpers/fc.mjs';
 /** Builds from a copy, so the generated records stay as they were for fast-check's report. */
 const build = (records) => buildLibrary(structuredClone(records));
 
+/** Checks `rule(lib, records)` for libraries built from generated music folders. */
+const forEveryLibrary = (rule) => fc.assert(fc.property(recordsArb, (records) => rule(build(records), records)));
+
 /** Everything the app shows of a library, as plain data, so two libraries can be compared. */
 function summary(lib) {
   const keys = (list) => list.map((x) => x.key);
@@ -45,26 +48,23 @@ test('rebuilding a built library changes nothing', () => {
   // LibraryState rebuilds from the tracks of the library it has (after learning a
   // duration, say), so building must be a fixed point: tags adopted from folder
   // neighbours must not pile up, and derived fields must not leak into the result.
-  fc.assert(fc.property(recordsArb, (records) => {
-    const lib = build(records);
+  forEveryLibrary((lib) => {
     const first = summary(lib);
     assert.deepEqual(summary(buildLibrary([...lib.tracks.values()])), first);
-  }));
+  });
 });
 
 test('what is stored for a track is what its file said, whatever was adopted', () => {
-  fc.assert(fc.property(recordsArb, (records) => {
-    const lib = build(records);
+  forEveryLibrary((lib, records) => {
     for (const record of records) assert.deepEqual(toRecord(lib.tracks.get(record.path)), record);
-  }));
+  });
 });
 
 test('a library loaded from the store is the library that was saved', () => {
-  fc.assert(fc.property(recordsArb, (records) => {
-    const lib = build(records);
+  forEveryLibrary((lib) => {
     const stored = [...lib.tracks.values()].map((t) => structuredClone(toRecord(t)));
     assert.deepEqual(summary(buildLibrary(stored)), summary(lib));
-  }));
+  });
 });
 
 test('the order the records come in does not matter', () => {
@@ -80,8 +80,7 @@ test('the order the records come in does not matter', () => {
 // ------------------------------------------------------------- accounting
 
 test('every song is in exactly one album, and the counts add up', () => {
-  fc.assert(fc.property(recordsArb, (records) => {
-    const lib = build(records);
+  forEveryLibrary((lib, records) => {
     const where = new Map();
     for (const album of lib.sortedAlbums) {
       assert.ok(album.tracks.length > 0, `album ${album.key} has tracks`);
@@ -98,12 +97,11 @@ test('every song is in exactly one album, and the counts add up', () => {
     assert.equal(lib.songCount + lib.duplicates, lib.tracks.size);
     assert.equal(lib.sortedTracks.length, lib.songCount);
     assert.equal(lib.sortedAlbums.length, lib.albums.size);
-  }));
+  });
 });
 
 test('an album has its tracks in disc and track order, each slot once, and its figures add up', () => {
-  fc.assert(fc.property(recordsArb, (records) => {
-    const lib = build(records);
+  forEveryLibrary((lib) => {
     for (const album of lib.sortedAlbums) {
       const slots = new Set();
       for (const [i, t] of album.tracks.entries()) {
@@ -123,12 +121,11 @@ test('an album has its tracks in disc and track order, each slot once, and its f
         for (const g of t.genres) assert.ok(album.genres.some((name) => keyOf(name) === keyOf(g)), `${album.key} has genre ${g}`);
       }
     }
-  }));
+  });
 });
 
 test('artists and genres point at the albums and tracks that name them', () => {
-  fc.assert(fc.property(recordsArb, (records) => {
-    const lib = build(records);
+  forEveryLibrary((lib) => {
     for (const album of lib.sortedAlbums) {
       const artist = lib.artists.get(album.artistKey);
       assert.ok(artist.albums.includes(album), `${album.key} is among its artist's albums`);
@@ -144,12 +141,11 @@ test('artists and genres point at the albums and tracks that name them', () => {
     for (const genre of lib.genres.values()) {
       for (const t of genre.tracks) assert.ok(t.genres.some((g) => keyOf(g) === genre.key), `${t.path} has genre ${genre.key}`);
     }
-  }));
+  });
 });
 
 test('the SQL tables have one row per song and every key points at an existing row', () => {
-  fc.assert(fc.property(recordsArb, (records) => {
-    const lib = build(records);
+  forEveryLibrary((lib) => {
     const rows = libraryRows(lib, { hasCover: () => true });
     for (const [table, list] of Object.entries(rows)) {
       for (const row of list) assert.equal(row.length, COLUMNS[table].length, `${table} row has every column`);
@@ -181,12 +177,16 @@ test('the SQL tables have one row per song and every key points at an existing r
     const trackCounts = new Map();
     for (const key of column('tracks', 'album_key')) trackCounts.set(key, (trackCounts.get(key) ?? 0) + 1);
     for (const row of rows.albums) assert.equal(row[COLUMNS.albums.indexOf('track_count')], trackCounts.get(row[0]), 'albums.track_count counts its tracks');
-  }));
+  });
 });
 
 // ------------------------------------------------------ identity and search
 
-/** `s` with ASCII letters in random case and its whitespace changed: different spacing and case. */
+/**
+ * `s` with its whitespace changed and its ASCII letters in random case. Only
+ * ASCII: keyOf lower-cases, it does not fold case fully ("ı" and "I", "ß" and
+ * "SS" stay apart), and its keys are in URLs and SQL, so that stays as it is.
+ */
 const respelled = text().chain((s) =>
   fc.tuple(
     fc.array(fc.boolean(), { minLength: s.length, maxLength: s.length }),
@@ -227,9 +227,9 @@ test('searchForm: any piece cut out of a text matches the text', () => {
   // What search relies on: a query typed letter by letter, or copied from part
   // of a title, may start or end anywhere: in a word, in punctuation, between
   // a letter and its accent.
-  const cut = text({ minLength: 1 }).chain((s) =>
-    fc.tuple(fc.nat(s.length - 1), fc.nat(s.length)).map(([a, b]) => [s, s.slice(Math.min(a, b), Math.max(a, b) + 1)]));
-  fc.assert(fc.property(cut, ([s, piece]) => {
+  fc.assert(fc.property(text({ minLength: 1 }), fc.nat(), fc.nat(), (s, a, b) => {
+    [a, b] = [a % s.length, b % s.length];
+    const piece = s.slice(Math.min(a, b), Math.max(a, b) + 1);
     const hay = searchForm(s);
     for (const term of searchForm(piece).split(' ').filter(Boolean)) {
       assert.ok(hay.includes(term), `${JSON.stringify(term)} is in ${JSON.stringify(hay)}`);
@@ -238,24 +238,17 @@ test('searchForm: any piece cut out of a text matches the text', () => {
 });
 
 test('a search for any part of a song\'s title, artist or album finds the song', () => {
-  const cut = recordsArb
-    .filter((records) => records.length > 0)
-    .chain((records) => fc.record({
-      records: fc.constant(records),
-      which: fc.nat(records.length - 1),
-      field: fc.constantFrom('title', 'artist', 'album'),
-      from: fc.nat(40),
-      length: fc.integer({ min: 1, max: 40 }),
-    }));
-  fc.assert(fc.property(cut, ({ records, which, field, from, length }) => {
+  const nonEmpty = recordsArb.filter((records) => records.length > 0);
+  const field = fc.constantFrom('title', 'artist', 'album');
+  fc.assert(fc.property(nonEmpty, fc.nat(), field, fc.nat(40), fc.integer({ min: 1, max: 40 }), (records, which, field, from, length) => {
     const lib = build(records);
     const songs = lib.sortedTracks;
     const song = songs[which % songs.length];
-    const text = song[field];
-    const at = from % text.length;
-    const query = text.slice(at, at + length);
+    const value = song[field];
+    const at = from % value.length;
+    const query = value.slice(at, at + length);
     fc.pre(searchForm(query) !== ''); // punctuation only: nothing to search for
     const found = searchLibrary(lib, query, { limit: Infinity });
-    assert.ok(found.tracks.includes(song), `searching ${JSON.stringify(query)} finds ${JSON.stringify(text)}`);
+    assert.ok(found.tracks.includes(song), `searching ${JSON.stringify(query)} finds ${JSON.stringify(value)}`);
   }));
 });

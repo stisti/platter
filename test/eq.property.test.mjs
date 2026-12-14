@@ -7,11 +7,9 @@ import assert from 'node:assert/strict';
 import { BANDS, GAIN_STEP, MAX_GAIN, clampGain, curveFrequencies, headroomDb, normalizeEq, responseDb } from '../app/js/eq.js';
 import fc from './helpers/fc.mjs';
 
-/** Gains as the sliders can set them: steps of GAIN_STEP within ±MAX_GAIN. */
-const gainsArb = fc.array(fc.integer({ min: -MAX_GAIN / GAIN_STEP, max: MAX_GAIN / GAIN_STEP }).map((n) => n * GAIN_STEP || 0), {
-  minLength: BANDS.length,
-  maxLength: BANDS.length,
-});
+/** A gain a slider can set: a step of GAIN_STEP within ±MAX_GAIN. */
+const gainArb = fc.integer({ min: -MAX_GAIN / GAIN_STEP, max: MAX_GAIN / GAIN_STEP }).map((n) => n * GAIN_STEP || 0);
+const gainsArb = fc.array(gainArb, { minLength: BANDS.length, maxLength: BANDS.length });
 const sampleRateArb = fc.constantFrom(44100, 48000, 96000, 22050);
 const frequencyArb = fc.double({ min: 20, max: 20000, noNaN: true });
 
@@ -55,7 +53,7 @@ test('a cut exactly undoes the same boost, at every frequency', () => {
 });
 
 test('one band on its own makes its centre frequency exactly as much louder as its slider says, and no other more', () => {
-  fc.assert(fc.property(fc.nat(BANDS.length - 1), gainsArb.map((g) => g[0]), frequencyArb, (band, gain) => {
+  fc.assert(fc.property(fc.nat(BANDS.length - 1), gainArb, (band, gain) => {
     const gains = BANDS.map((_, i) => (i === band ? gain : 0));
     assert.ok(Math.abs(responseDb(gains, BANDS[band], 48000) - gain) < 1e-6, 'the centre gets the gain');
     for (const f of curveFrequencies(64)) {
