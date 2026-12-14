@@ -3,7 +3,7 @@
   // compiled, the browser still loads the .js files as they are.
   // `npm run typecheck` runs it; PR CI too.
   //
-  // Only the pure modules (the ones Node can import too) are checked so far.
+  // The pure modules (the ones Node can import too) and equalizer.js are checked so far.
   // To add a module, list it in "include" and fix what tsc reports.
   "compilerOptions": {
     "allowJs": true,
