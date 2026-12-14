@@ -18,4 +18,10 @@ package = false
 [dependency-groups]
 dev = [
     "hypothesis>=6.173.3",
+    "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+# The tests are unittest.TestCase classes; pytest runs them unchanged.
+# New tests may be plain functions with assert and pytest fixtures.
+testpaths = ["."]
