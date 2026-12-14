@@ -497,6 +497,19 @@ parser's own "not a … file" error. After refactoring a parser,
 those files exactly as the version at that git ref does
 (`--rounds` and `--seed` vary the corpus).
 
+They also include property tests (`test/*.property.test.mjs`, with
+[fast-check](https://fast-check.dev/)): instead of a few examples, each
+states a rule that must hold for any input and checks it against many
+generated ones, such as music folders, queue operations, equalizer settings
+or tag values. For example: rebuilding a library changes nothing, the order
+tracks are read in does not change the library, a search for any piece of a
+title finds it, a cut undoes the same boost, a sync interrupted at any point
+loses no track. A failing input is shrunk to the simplest one that still
+fails and reported with the seed that found it. Each run uses a new seed;
+`PROPERTY_SEED=<seed>` repeats one, `PROPERTY_RUNS=5000` tries more inputs
+(the default is 100 per rule). The generators of library data are in
+`test/helpers/arbitrary.mjs`.
+
 The browser tests need a Chromium: one downloaded by Playwright
 (`npx playwright-core install chromium`), a system one, or `CHROME_PATH=…`;
 without one they are skipped (in CI, where `CI` is set, they fail instead). They
