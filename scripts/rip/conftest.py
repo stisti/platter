@@ -20,9 +20,9 @@ import platter_rip as pr
 
 settings.register_profile(
     'platter',
-    max_examples=int(os.environ.get('PROPERTY_RUNS', 100)),
-    deadline=None,          # timing varies too much (numpy's first call, a busy CI machine) to fail on it
-    print_blob=True,        # the @reproduce_failure line, so a CI failure can be repeated
+    max_examples=int(os.environ.get('PROPERTY_RUNS', '100')),
+    deadline=None,  # timing varies too much (numpy's first call, a busy CI machine) to fail on it
+    print_blob=True,  # the @reproduce_failure line, so a CI failure can be repeated
 )
 settings.load_profile('platter')
 
@@ -33,7 +33,8 @@ KITARO_TOC = bytes.fromhex(
     '00 00 d5 3e 00 10 05 00  00 01 30 ea 00 10 06 00'
     '00 01 88 92 00 10 07 00  00 01 d5 18 00 10 08 00'
     '00 02 30 b9 00 10 09 00  00 02 7f 74 00 10 aa 00'
-    '00 02 ef e3')
+    '00 02 ef e3'
+)
 
 
 @pytest.fixture

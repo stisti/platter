@@ -488,6 +488,8 @@ npm test            # unit tests (Node only)
 npm run test:e2e    # the real app in headless Chromium, against a simulated drive
 npm run test:rip    # the CD ripper (Python, through uv)
 npm run typecheck   # JSDoc types of the pure modules (see below)
+npm run lint        # ESLint over the JavaScript (see below)
+npm run lint:rip    # ruff over the ripper: lint rules, and formatting (npm run format:rip fixes that)
 npm run test:all    # all of the above
 ```
 
@@ -566,10 +568,29 @@ The unit tests run the same files in Node (`test/helpers/sqlite.mjs`).
 Compiling WebAssembly needs `'wasm-unsafe-eval'` in the page's Content
 Security Policy (`index.html`); it allows nothing else.
 
+### Linting
+
+`npm run lint` runs [ESLint](https://eslint.org/) with its recommended rules
+over the app, the tests and the scripts (`eslint.config.js`; the vendored
+SQLite is skipped). It looks for likely mistakes such as unused variables,
+undefined names or a value assigned and never read; it does not check
+formatting, and the JavaScript has no formatter.
+
+The ripper's Python is checked by [ruff](https://docs.astral.sh/ruff/), a
+dev dependency in `scripts/rip/pyproject.toml`, which also holds its settings:
+ruff's default rules for the version in `uv.lock`, and the code's own style of
+single quotes and lines of up to 120 characters. `npm run lint:rip` runs the
+lint rules and checks the formatting; `npm run format:rip` reformats.
+`uv run --project scripts/rip ruff check --fix scripts/rip` applies the fixes
+ruff is sure of.
+
+A rule that is wrong for one line is switched off on that line, with the
+reason: `// eslint-disable-next-line <rule> -- <why>` or `# noqa: <rule>  # <why>`.
+
 ### CI and publishing
 
-- `.github/workflows/pr.yml` runs the unit tests, the type check, and the
-  ripper and browser tests on every pull request.
+- `.github/workflows/pr.yml` runs the unit tests, the type check, the
+  linters, and the ripper and browser tests on every pull request.
 - `.github/workflows/pages.yml` publishes `app/` to GitHub Pages when a push
   to `main` changes the version (see below), after running the unit tests.
   The `github-pages` environment only accepts deployments from `main`, so

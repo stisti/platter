@@ -43,7 +43,6 @@ import itertools
 import json
 import os
 import re
-import shutil
 import struct
 import sys
 import tempfile
@@ -55,20 +54,23 @@ import mutagen.flac
 import mutagen.mp4
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import platter_rip as pr  # noqa: E402
+import platter_rip as pr
 
-CACHE_ROOT = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
-                          'platter-years')
+CACHE_ROOT = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'platter-years')
 DEFAULT_PLAN = os.path.join(CACHE_ROOT, 'plan.tsv')
-TEMP_SUFFIX = '.platter-years'          # hidden temp files next to the originals: .<name>.platter-years
+TEMP_SUFFIX = '.platter-years'  # hidden temp files next to the originals: .<name>.platter-years
 
-SKIPPED_DIRS = re.compile(r'^(\$RECYCLE\.BIN|System Volume Information|lost\+found|@eaDir)$', re.I)
+SKIPPED_DIRS = re.compile(r'^(\$RECYCLE\.BIN|System Volume Information|lost\+found|@eaDir)$', re.IGNORECASE)
 PROTECTED_CODECS = ('drms', 'drmi', 'p608')
 
 # Stand-in tags written by rippers that could not identify a CD (as in app/js/tags.js).
-PLACEHOLDER_ARTIST = re.compile(r'^(unknown artist|tuntematon esittäjä|okänd artist|unbekannter interpret)$', re.I)
-PLACEHOLDER_ALBUM = re.compile(r'^(unknown album|tuntematon albumi|okänt album|unbekanntes album)(\s*\(.*\))?$', re.I)
-DISC_SUFFIX = re.compile(r'^(.*\S)\s*[\[(](?:disc|disk|cd)\s*\d+[\])]$', re.I)
+PLACEHOLDER_ARTIST = re.compile(
+    r'^(unknown artist|tuntematon esittäjä|okänd artist|unbekannter interpret)$', re.IGNORECASE
+)
+PLACEHOLDER_ALBUM = re.compile(
+    r'^(unknown album|tuntematon albumi|okänt album|unbekanntes album)(\s*\(.*\))?$', re.IGNORECASE
+)
+DISC_SUFFIX = re.compile(r'^(.*\S)\s*[\[(](?:disc|disk|cd)\s*\d+[\])]$', re.IGNORECASE)
 
 MP4_FREEFORM = '----:com.apple.iTunes:'
 MP4_NAMES = {'ORIGINALDATE': 'ORIGINALDATE', 'MUSICBRAINZ_RELEASEGROUPID': 'MusicBrainz Release Group Id'}
@@ -77,12 +79,13 @@ MP4_NAMES = {'ORIGINALDATE': 'ORIGINALDATE', 'MUSICBRAINZ_RELEASEGROUPID': 'Musi
 # --------------------------------------------------------------------------
 # Text
 
+
 def fold(s):
     """Case-, accent- and punctuation-insensitive form for comparing names."""
     s = unicodedata.normalize('NFKD', s or '')
     s = ''.join(c for c in s if not unicodedata.combining(c)).casefold()
     s = re.sub(r"[.'’`´]", '', s)
-    s = re.sub(r'\s*[&+]\s*', ' and ', s)       # "X&Y" = "X & Y", "Light + Shade" = "Light and Shade"
+    s = re.sub(r'\s*[&+]\s*', ' and ', s)  # "X&Y" = "X & Y", "Light + Shade" = "Light and Shade"
     return ' '.join(re.findall(r'\w+', s))
 
 
@@ -92,7 +95,7 @@ def strip_disc(album):
     return m.group(1) if m else album
 
 
-TYPE_SUFFIX = re.compile(r'\s+-\s+(EP|Single)$', re.I)
+TYPE_SUFFIX = re.compile(r'\s+-\s+(EP|Single)$', re.IGNORECASE)
 
 
 def search_title(album):
@@ -103,7 +106,7 @@ def search_title(album):
     album = strip_disc(album)
     m = TYPE_SUFFIX.search(album)
     if m:
-        return album[:m.start()], {'ep': 'EP', 'single': 'Single'}[m.group(1).lower()]
+        return album[: m.start()], {'ep': 'EP', 'single': 'Single'}[m.group(1).lower()]
     return album, None
 
 
@@ -133,8 +136,16 @@ def titles_similar(ours, theirs):
     return len(short) >= 5 and long_.startswith(short + ' ')
 
 
-VARIOUS = {'various artists', 'various', 'va', 'eri esittajia', 'diverse', 'verschiedene interpreten',
-           'various classical artists', 'blandade artister'}
+VARIOUS = {
+    'various artists',
+    'various',
+    'va',
+    'eri esittajia',
+    'diverse',
+    'verschiedene interpreten',
+    'various classical artists',
+    'blandade artister',
+}
 
 
 def artists_match(ours, theirs):
@@ -163,6 +174,7 @@ def most_common(values):
 # --------------------------------------------------------------------------
 # Windows Media Player's CD table of contents
 
+
 def toc_from_mcdi(mcdi):
     """WM/MCDI ("11+96+48A3+…+50AFA": track count, then each track's start and
     the lead-out, in hex sectors including the 150-sector lead-in) -> Toc."""
@@ -175,7 +187,7 @@ def toc_from_mcdi(mcdi):
     count = values[0]
     if count < 1 or count > 99 or len(values) != count + 2:
         return None
-    starts, leadout = values[1:count + 1], values[count + 1]
+    starts, leadout = values[1 : count + 1], values[count + 1]
     if any(b <= a for a, b in zip(starts, starts[1:] + [leadout])) or starts[0] < 150:
         return None
     return pr.Toc([(i + 1, s - 150) for i, s in enumerate(starts)], leadout - 150)
@@ -188,17 +200,18 @@ def without_last_track(toc):
         return None
     leadout = toc.tracks[-1][1] - 11400
     if leadout <= toc.tracks[-2][1]:
-        return None                     # the last track is too close to be after a data gap: plain audio CD
+        return None  # the last track is too close to be after a data gap: plain audio CD
     return pr.Toc(toc.tracks[:-1], leadout)
 
 
 # --------------------------------------------------------------------------
 # Reading the music folder
 
+
 class FileInfo:
     def __init__(self, path, kind, album, album_artist, artist, year, mcdi, original_date, protected):
         self.path = path
-        self.kind = kind                    # 'flac' or 'm4a'
+        self.kind = kind  # 'flac' or 'm4a'
         self.album = album
         self.album_artist = album_artist
         self.artist = artist
@@ -227,18 +240,32 @@ def read_file(path):
         if ext == '.flac':
             f = mutagen.flac.FLAC(path)
             t = {k.upper(): v for k, v in (f.tags or {}).items()}
-            return FileInfo(path, 'flac', _first(t, 'ALBUM'),
-                            _first(t, 'ALBUMARTIST', 'ALBUM ARTIST', 'ALBUM_ARTIST'), _first(t, 'ARTIST'),
-                            year_of(_first(t, 'DATE', 'YEAR')), _first(t, 'WM/MCDI'),
-                            _first(t, 'ORIGINALDATE', 'ORIGINALYEAR'), False)
+            return FileInfo(
+                path,
+                'flac',
+                _first(t, 'ALBUM'),
+                _first(t, 'ALBUMARTIST', 'ALBUM ARTIST', 'ALBUM_ARTIST'),
+                _first(t, 'ARTIST'),
+                year_of(_first(t, 'DATE', 'YEAR')),
+                _first(t, 'WM/MCDI'),
+                _first(t, 'ORIGINALDATE', 'ORIGINALYEAR'),
+                False,
+            )
         if ext == '.m4a':
             f = mutagen.mp4.MP4(path)
             t = f.tags or {}
             codec = (getattr(f.info, 'codec', '') or '').lower()
-            return FileInfo(path, 'm4a', _first(t, '©alb'), _first(t, 'aART'), _first(t, '©ART'),
-                            year_of(_first(t, '©day')), None,
-                            _first(t, MP4_FREEFORM + 'ORIGINALDATE', MP4_FREEFORM + 'ORIGINALYEAR'),
-                            codec.startswith(PROTECTED_CODECS))
+            return FileInfo(
+                path,
+                'm4a',
+                _first(t, '©alb'),
+                _first(t, 'aART'),
+                _first(t, '©ART'),
+                year_of(_first(t, '©day')),
+                None,
+                _first(t, MP4_FREEFORM + 'ORIGINALDATE', MP4_FREEFORM + 'ORIGINALYEAR'),
+                codec.startswith(PROTECTED_CODECS),
+            )
     except (mutagen.MutagenError, OSError, ValueError):
         return None
     return None
@@ -303,7 +330,7 @@ def group_albums(infos):
         if f.mcdi:
             artist, title = disc_names[f.mcdi][0] or artist, disc_names[f.mcdi][1] or title
         if not artist or not title:
-            continue                        # nothing to look up
+            continue  # nothing to look up
         title = strip_disc(title)
         key = album_key(artist, title)
         if key not in albums:
@@ -331,6 +358,7 @@ def scan(root, log):
 # --------------------------------------------------------------------------
 # MusicBrainz, with a cache so a second lookup run is quick
 
+
 class Busy(Exception):
     """MusicBrainz kept saying it is too busy."""
 
@@ -350,13 +378,13 @@ def cached_musicbrainz(path, refresh=False, **params):
     global _pace
     result = None
     for attempt in range(6):
-        time.sleep(_pace)               # on top of the ripper's own 1.1 s spacing
+        time.sleep(_pace)  # on top of the ripper's own 1.1 s spacing
         try:
             result = pr.musicbrainz(path, **params)
             _pace = max(0.5, _pace * 0.9)
             break
         except urllib.error.HTTPError as e:
-            if e.code in (400, 404):    # 400: MusicBrainz finds the request (e.g. a TOC) invalid
+            if e.code in (400, 404):  # 400: MusicBrainz finds the request (e.g. a TOC) invalid
                 result = {}
                 break
             if e.code not in (429, 503):
@@ -380,9 +408,9 @@ class Match:
     """What a lookup found for an album."""
 
     def __init__(self, method, decision, date='', group_id='', note=''):
-        self.method = method                # 'discid' | 'toc' | 'search' | 'none'
-        self.decision = decision            # 'yes' | 'check' | 'no'
-        self.date = date                    # first-release-date of the release group
+        self.method = method  # 'discid' | 'toc' | 'search' | 'none'
+        self.decision = decision  # 'yes' | 'check' | 'no'
+        self.date = date  # first-release-date of the release group
         self.group_id = group_id
         self.note = note
 
@@ -433,14 +461,22 @@ def from_disc_lookup(album, response, exact):
     if len(best) == 1:
         g = best[0]
         return Match(method, 'yes', g.get('first-release-date', ''), g['id'], f'disc also on: {others(g)}')
-    plausible = ([g for g in groups.values() if named(g)] or [g for g in groups.values() if by_artist(g)]
-                 or (list(groups.values()) if exact else []))
+    plausible = (
+        [g for g in groups.values() if named(g)]
+        or [g for g in groups.values() if by_artist(g)]
+        or (list(groups.values()) if exact else [])
+    )
     if not plausible:
         return None
     # Several candidates: take the earliest plausible one, ask a human.
-    pick = sorted(plausible, key=lambda x: x.get('first-release-date') or '9999')[0]
-    return Match(method, 'check', pick.get('first-release-date', ''), pick['id'],
-                 f'picked {describe_group(pick)}; also: {others(pick)}')
+    pick = min(plausible, key=lambda x: x.get('first-release-date') or '9999')
+    return Match(
+        method,
+        'check',
+        pick.get('first-release-date', ''),
+        pick['id'],
+        f'picked {describe_group(pick)}; also: {others(pick)}',
+    )
 
 
 def lookup_disc(album, refresh, log):
@@ -456,8 +492,13 @@ def lookup_disc(album, refresh, log):
             variants.append(alt)
         found = None
         for t in variants:
-            res = cached_musicbrainz(f'discid/{t.musicbrainz_id()}', refresh, toc=t.musicbrainz_toc(),
-                                     cdstubs='no', inc='release-groups artist-credits')
+            res = cached_musicbrainz(
+                f'discid/{t.musicbrainz_id()}',
+                refresh,
+                toc=t.musicbrainz_toc(),
+                cdstubs='no',
+                inc='release-groups artist-credits',
+            )
             found = from_disc_lookup(album, res, exact=bool(res.get('id')))
             if found:
                 break
@@ -466,7 +507,7 @@ def lookup_disc(album, refresh, log):
     if not matches:
         return None
     groups = {m.group_id for m in matches}
-    best = sorted(matches, key=lambda m: ({'yes': 0, 'check': 1}[m.decision], m.method != 'discid'))[0]
+    best = min(matches, key=lambda m: ({'yes': 0, 'check': 1}[m.decision], m.method != 'discid'))
     if len(groups) > 1:
         best.decision = 'check'
         best.note = (best.note + '; ' if best.note else '') + f'the {len(matches)} discs point to different albums'
@@ -482,20 +523,25 @@ TYPE_ORDER = {'Album': 0, 'EP': 1, 'Single': 2}
 
 def from_search(album, response):
     title, hinted = search_title(album.title)
-    candidates = [g for g in response.get('release-groups', [])
-                  if titles_similar(title, g.get('title', ''))
-                  and artists_match(album.artist, pr.credit_name(g.get('artist-credit')))]
+    candidates = [
+        g
+        for g in response.get('release-groups', [])
+        if titles_similar(title, g.get('title', ''))
+        and artists_match(album.artist, pr.credit_name(g.get('artist-credit')))
+    ]
     if not candidates:
         return None
 
     def rank(g):
         kind = g.get('primary-type')
-        return (0 if titles_match(title, g.get('title', '')) else 1,   # exact titles before look-alikes
-                0 if hinted and kind == hinted else 1,
-                len(g.get('secondary-types') or []),       # a plain album before a live album or compilation
-                TYPE_ORDER.get(kind, 3),
-                -int(g.get('score', 0)),
-                g.get('first-release-date') or '9999')
+        return (
+            0 if titles_match(title, g.get('title', '')) else 1,  # exact titles before look-alikes
+            0 if hinted and kind == hinted else 1,
+            len(g.get('secondary-types') or []),  # a plain album before a live album or compilation
+            TYPE_ORDER.get(kind, 3),
+            -int(g.get('score', 0)),
+            g.get('first-release-date') or '9999',
+        )
 
     candidates.sort(key=rank)
     pick = candidates[0]
@@ -536,15 +582,24 @@ def lookup(album, refresh, log):
         match.decision = 'no'
         match.note = (match.note + '; ' if match.note else '') + 'MusicBrainz has no release date for it'
     elif album.current_year and year_of(match.date) == album.current_year:
-        match.decision = 'same'         # nothing visible would change; not worth rewriting the files
+        match.decision = 'same'  # nothing visible would change; not worth rewriting the files
     return match
 
 
 # --------------------------------------------------------------------------
 # The plan file
 
-PLAN_COLUMNS = ['apply', 'original_date', 'current_year', 'method', 'album_artist', 'album', 'files',
-                'release_group', 'note']
+PLAN_COLUMNS = [
+    'apply',
+    'original_date',
+    'current_year',
+    'method',
+    'album_artist',
+    'album',
+    'files',
+    'release_group',
+    'note',
+]
 
 PLAN_HEADER = """\
 # Platter: original release dates to add. Edit, then run:  npm run years -- apply
@@ -604,6 +659,7 @@ def validate_row(row):
 # --------------------------------------------------------------------------
 # Writing tags safely
 
+
 def audio_region(path):
     """(start, end) byte ranges of the audio data: what must never change."""
     with open(path, 'rb') as f:
@@ -611,7 +667,7 @@ def audio_region(path):
         size = os.fstat(f.fileno()).st_size
         if head[:4] == b'fLaC' or head[:3] == b'ID3':
             pos = 0
-            if head[:3] == b'ID3':          # an ID3v2 tag in front of the FLAC stream
+            if head[:3] == b'ID3':  # an ID3v2 tag in front of the FLAC stream
                 pos = 10 + ((head[6] & 127) << 21 | (head[7] & 127) << 14 | (head[8] & 127) << 7 | head[9] & 127)
                 f.seek(pos)
                 if f.read(4) != b'fLaC':
@@ -681,18 +737,18 @@ def add_tags(path, kind, tags):
         f = mutagen.flac.FLAC(path)
         if f.tags is None:
             f.add_tags()
-        present = {k.upper() for k in f.tags.keys()}
+        present = {k.upper() for k in f.tags.keys()}  # noqa: SIM118  # a FLAC's tags iterate as (key, value) pairs
         for k, v in tags.items():
             if v and k not in present:
                 f.tags[k] = [v]
                 added.append(k)
         if added:
-            f.save()                    # mutagen leaves padding behind, so later tag edits are cheap
+            f.save()  # mutagen leaves padding behind, so later tag edits are cheap
     else:
         f = mutagen.mp4.MP4(path)
         if f.tags is None:
             f.add_tags()
-        present = {k.upper() for k in f.tags.keys()}
+        present = {k.upper() for k in f.tags.keys()}  # noqa: SIM118  # a FLAC's tags iterate as (key, value) pairs
         for k, v in tags.items():
             atom = MP4_FREEFORM + MP4_NAMES[k]
             if v and atom.upper() not in present:
@@ -756,14 +812,18 @@ def remove_leftovers(root, log):
 # --------------------------------------------------------------------------
 # Commands
 
+
 def cmd_lookup(args, log):
     log(f'Reading tags in {args.dest} …')
     infos = scan(args.dest, log)
     albums = group_albums(infos)
     todo = [a for a in albums.values() if any(not f.original_date for f in a.files)]
     done = len(albums) - len(todo)
-    log(f'{len(infos)} files, {len(albums)} albums'
-        + (f' ({done} already have ORIGINALDATE everywhere)' if done else '') + '.')
+    log(
+        f'{len(infos)} files, {len(albums)} albums'
+        + (f' ({done} already have ORIGINALDATE everywhere)' if done else '')
+        + '.'
+    )
     log(f'Looking up {len(todo)} albums in MusicBrainz (about one per second; answers are cached) …')
     rows = []
     for n, album in enumerate(sorted(todo, key=lambda a: (fold(a.artist), fold(a.title))), 1):
@@ -772,11 +832,19 @@ def cmd_lookup(args, log):
         except (Busy, urllib.error.URLError, OSError) as e:
             reason = 'MusicBrainz was too busy' if isinstance(e, Busy) else f'lookup failed ({e})'
             m = Match('error', 'no', note=f'{reason}; run lookup again (finished albums are cached)')
-        rows.append({
-            'apply': m.decision, 'original_date': m.date, 'current_year': album.current_year or '',
-            'method': m.method, 'album_artist': album.artist, 'album': album.title,
-            'files': len(album.files), 'release_group': m.group_id, 'note': m.note,
-        })
+        rows.append(
+            {
+                'apply': m.decision,
+                'original_date': m.date,
+                'current_year': album.current_year or '',
+                'method': m.method,
+                'album_artist': album.artist,
+                'album': album.title,
+                'files': len(album.files),
+                'release_group': m.group_id,
+                'note': m.note,
+            }
+        )
         if n % 10 == 0 or n == len(todo):
             log(f'  {n}/{len(todo)}')
     order = {'check': 0, 'yes': 1, 'no': 2, 'same': 3}
@@ -788,13 +856,19 @@ def cmd_lookup(args, log):
     methods = collections.Counter(r['method'] for r in rows)
     log('')
     log(f'Plan written to {args.plan}')
-    log(f'  yes: {count["yes"]}   check: {count["check"]}   no: {count["no"]}   '
-        f'same (year already right): {count["same"]}')
-    log(f'  by disc ID: {methods["discid"]}, by table of contents: {methods["toc"]}, '
-        f'by name: {methods["search"]}, not found: {methods["none"]}')
+    log(
+        f'  yes: {count["yes"]}   check: {count["check"]}   no: {count["no"]}   '
+        f'same (year already right): {count["same"]}'
+    )
+    log(
+        f'  by disc ID: {methods["discid"]}, by table of contents: {methods["toc"]}, '
+        f'by name: {methods["search"]}, not found: {methods["none"]}'
+    )
     if errors:
-        log(f'  {errors} album(s) could not be looked up (MusicBrainz busy or offline): '
-            f'run "npm run years -- lookup" again; it only asks about those.')
+        log(
+            f'  {errors} album(s) could not be looked up (MusicBrainz busy or offline): '
+            f'run "npm run years -- lookup" again; it only asks about those.'
+        )
     log('Edit the plan (change "check" rows to yes or no), then: npm run years -- apply')
 
 
@@ -811,7 +885,7 @@ def cmd_apply(args, log):
     if unsure:
         log(f'Note: {unsure} row(s) still say "check"; they are skipped.')
     if args.limit:
-        chosen = chosen[:args.limit]
+        chosen = chosen[: args.limit]
     if not chosen:
         log('No rows say "yes"; nothing to do.')
         return
@@ -831,8 +905,10 @@ def cmd_apply(args, log):
                 continue
             tags = {'ORIGINALDATE': r['original_date'], 'MUSICBRAINZ_RELEASEGROUPID': r['release_group']}
             files = [f for f in album.files if not f.original_date]
-            log(f'{album.artist} – {album.title}: ORIGINALDATE={r["original_date"]}, {len(files)} file(s)'
-                + (' (dry run)' if args.dry_run else ''))
+            log(
+                f'{album.artist} – {album.title}: ORIGINALDATE={r["original_date"]}, {len(files)} file(s)'
+                + (' (dry run)' if args.dry_run else '')
+            )
             if args.dry_run:
                 totals['files'] += len(files)
                 continue
@@ -846,9 +922,12 @@ def cmd_apply(args, log):
                 totals['files' if added else 'unchanged'] += 1
                 log(f'  {os.path.basename(f.path)}' + ('' if added else ': already tagged'))
     log('')
-    log(f'Done: {totals["files"]} file(s) {"would be " if args.dry_run else ""}tagged'
+    log(
+        f'Done: {totals["files"]} file(s) {"would be " if args.dry_run else ""}tagged'
         + (f', {totals["failed"]} failed' if totals['failed'] else '')
-        + (f', {totals["missing albums"]} album(s) not found' if totals['missing albums'] else '') + '.')
+        + (f', {totals["missing albums"]} album(s) not found' if totals['missing albums'] else '')
+        + '.'
+    )
     if not args.dry_run and totals['files']:
         log('Platter re-reads the changed files on its next scan.')
     if totals['failed']:
@@ -858,14 +937,19 @@ def cmd_apply(args, log):
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Add original release dates (ORIGINALDATE) to albums on the drive.')
     sub = ap.add_subparsers(dest='command', required=True)
-    for name, help_text in (('lookup', 'look the albums up and write a plan; changes nothing'),
-                            ('apply', 'write the dates of the plan rows marked "yes"')):
+    for name, help_text in (
+        ('lookup', 'look the albums up and write a plan; changes nothing'),
+        ('apply', 'write the dates of the plan rows marked "yes"'),
+    ):
         p = sub.add_parser(name, help=help_text)
-        p.add_argument('--dest', default=os.environ.get(pr.MUSIC_DIR_ENV),
-                       help=f'music folder (default: ${pr.MUSIC_DIR_ENV})')
+        p.add_argument(
+            '--dest', default=os.environ.get(pr.MUSIC_DIR_ENV), help=f'music folder (default: ${pr.MUSIC_DIR_ENV})'
+        )
         p.add_argument('--plan', default=DEFAULT_PLAN, help=f'plan file (default: {DEFAULT_PLAN})')
         if name == 'lookup':
-            p.add_argument('--refresh', action='store_true', help='ask MusicBrainz again instead of using cached answers')
+            p.add_argument(
+                '--refresh', action='store_true', help='ask MusicBrainz again instead of using cached answers'
+            )
         else:
             p.add_argument('--dry-run', action='store_true', help='list what would be written; write nothing')
             p.add_argument('--limit', type=int, metavar='N', help='only the first N "yes" rows (to try it out)')

@@ -29,6 +29,7 @@ if (!root || root.startsWith('-')) {
 
 // File names and tag text come from the drive and may hold terminal escape
 // sequences. Show C0/C1 control characters as U+FFFD instead of printing them.
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
 const printable = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, '\uFFFD');
 
 const files = [];

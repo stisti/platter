@@ -2,10 +2,12 @@
 for the examples in test_platter_years.py (conftest.py says how many
 inputs and how to repeat a failure). Run: npm run test:rip"""
 
+import itertools
 import os
 import tempfile
 
-from hypothesis import given, strategies as st
+from hypothesis import given
+from hypothesis import strategies as st
 
 import platter_rip as pr
 import platter_years as py
@@ -14,8 +16,9 @@ from strategies import discs, read_toc_response
 
 # Text as a tag may hold it: anything UTF-8 can carry, without blanks at the ends (read_file strips them).
 # Half of it made of the characters a text file or a pattern may trip on.
-tag_text = (st.text(st.characters(exclude_categories=['Cs']))
-            | st.text(st.sampled_from('a #\n\t"\r[(.'))).map(str.strip)
+tag_text = (st.text(st.characters(exclude_categories=['Cs'])) | st.text(st.sampled_from('a #\n\t"\r[(.'))).map(
+    str.strip
+)
 
 
 class TestMcdiProperties:
@@ -32,15 +35,17 @@ class TestMcdiProperties:
         entries, _ = disc
         *tracks, (_, _, disc_end) = entries
         wmp = py.toc_from_mcdi(mcdi_of(pr.Toc([(n, lba) for n, _, lba in tracks], disc_end)))
-        assert py.without_last_track(wmp).musicbrainz_id() == \
-            pr.parse_toc(read_toc_response(entries)).musicbrainz_id()
+        assert py.without_last_track(wmp).musicbrainz_id() == pr.parse_toc(read_toc_response(entries)).musicbrainz_id()
 
     @given(st.data())
     def test_whatever_is_taken_for_an_mcdi_writes_back_as_itself(self, data):
-        values = data.draw(st.lists(st.integers(0, 0x60000), max_size=8)
-                           | st.lists(st.integers(0, 0x60000), min_size=2, max_size=8).map(sorted), 'values')
+        values = data.draw(
+            st.lists(st.integers(0, 0x60000), max_size=8)
+            | st.lists(st.integers(0, 0x60000), min_size=2, max_size=8).map(sorted),
+            'values',
+        )
         count = data.draw(st.just(len(values) - 2) | st.integers(0, 100) | st.none(), 'track count')
-        text = '+'.join('%X' % v for v in ([] if count is None else [count]) + values)
+        text = '+'.join(f'{v:X}' for v in ([] if count is None else [count]) + values)
         toc = py.toc_from_mcdi(text)
         if toc is not None:
             assert mcdi_of(toc) == text
@@ -51,7 +56,7 @@ class TestMcdiProperties:
         if toc is not None:
             starts = [lba for _, lba in toc.tracks] + [toc.leadout]
             assert starts[0] >= 0
-            assert all(a < b for a, b in zip(starts, starts[1:]))
+            assert all(a < b for a, b in itertools.pairwise(starts))
 
 
 # A title with something fold() keeps, on one line: like app/js/tags.js, the year tool
@@ -73,18 +78,30 @@ class TestTextProperties:
     def test_an_artist_matches_itself_if_it_has_a_name(self, a):
         assert py.artists_match(a, a) == bool(py.fold(a))
 
-    @given(titles, st.sampled_from(['[Disc {}]', '(Disc {})', '(CD{})', ' [disk {}]']),
-           st.integers(1, 20))
+    @given(titles, st.sampled_from(['[Disc {}]', '(Disc {})', '(CD{})', ' [disk {}]']), st.integers(1, 20))
     def test_our_title_with_a_disc_number_matches_theirs_without(self, title, suffix, n):
         assert py.titles_match(title + ' ' + suffix.format(n), title)
 
 
 class TestPlanProperties:
-    @given(st.lists(st.fixed_dictionaries({
-        'apply': st.sampled_from(['yes', 'no', 'check', 'same']), 'original_date': st.just('1985-06-04'),
-        'current_year': st.none() | st.integers(1900, 2100), 'method': st.just('discid'),
-        'album_artist': tag_text, 'album': tag_text, 'files': st.integers(1, 99),
-        'release_group': st.just(''), 'note': tag_text}), max_size=4))
+    @given(
+        st.lists(
+            st.fixed_dictionaries(
+                {
+                    'apply': st.sampled_from(['yes', 'no', 'check', 'same']),
+                    'original_date': st.just('1985-06-04'),
+                    'current_year': st.none() | st.integers(1900, 2100),
+                    'method': st.just('discid'),
+                    'album_artist': tag_text,
+                    'album': tag_text,
+                    'files': st.integers(1, 99),
+                    'release_group': st.just(''),
+                    'note': tag_text,
+                }
+            ),
+            max_size=4,
+        )
+    )
     def test_a_written_plan_reads_back_row_for_row(self, rows):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, 'plan.tsv')
@@ -95,12 +112,24 @@ class TestPlanProperties:
 
 # Names from a small set, so that files share them; some are a ripper's stand-ins.
 artists = st.sampled_from([None, 'Unknown Artist', 'Tuntematon esittäjä', 'Kitaro', 'kitaro', 'Queen'])
-albums = st.sampled_from([None, 'Unknown Album', 'Unknown album (26.9.2024 0.59.52)', 'Tunhuang',
-                          'Tunhuang [Disc 2]', 'Innuendo'])
-files = st.lists(st.builds(py.FileInfo, path=st.just(''), kind=st.just('flac'), album=albums,
-                           album_artist=artists, artist=artists, year=st.none(),
-                           mcdi=st.sampled_from([None, 'M1', 'M2']), original_date=st.none(),
-                           protected=st.booleans()), max_size=10)
+albums = st.sampled_from(
+    [None, 'Unknown Album', 'Unknown album (26.9.2024 0.59.52)', 'Tunhuang', 'Tunhuang [Disc 2]', 'Innuendo']
+)
+files = st.lists(
+    st.builds(
+        py.FileInfo,
+        path=st.just(''),
+        kind=st.just('flac'),
+        album=albums,
+        album_artist=artists,
+        artist=artists,
+        year=st.none(),
+        mcdi=st.sampled_from([None, 'M1', 'M2']),
+        original_date=st.none(),
+        protected=st.booleans(),
+    ),
+    max_size=10,
+)
 
 
 class TestGroupingProperties:
@@ -110,8 +139,9 @@ class TestGroupingProperties:
         placed = [f for a in albums.values() for f in a.files]
         assert len(placed) == len({id(f) for f in placed}), 'a file in two albums'
         for f in infos:
-            named = (py.real(f.album_artist, py.PLACEHOLDER_ARTIST) or py.real(f.artist, py.PLACEHOLDER_ARTIST)) \
-                and py.real(f.album, py.PLACEHOLDER_ALBUM)
+            named = (
+                py.real(f.album_artist, py.PLACEHOLDER_ARTIST) or py.real(f.artist, py.PLACEHOLDER_ARTIST)
+            ) and py.real(f.album, py.PLACEHOLDER_ALBUM)
             if f.protected:
                 assert f not in placed, 'a protected file'
             elif named:
@@ -124,4 +154,3 @@ class TestGroupingProperties:
         album_of = {id(f): key for key, a in py.group_albums(infos).items() for f in a.files}
         for mcdi in {f.mcdi for f in infos if f.mcdi}:
             assert len({album_of[id(f)] for f in infos if f.mcdi == mcdi and id(f) in album_of}) <= 1
-

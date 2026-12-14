@@ -151,6 +151,7 @@ test('one unreadable folder does not sink the scan - and nothing is removed on i
     async *entries() {
       for await (const [name, handle] of flaky.entries()) {
         if (name === 'Pink Floyd') {
+          // eslint-disable-next-line require-yield -- an async iterator whose first step fails, as a damaged folder's does
           yield [name, { ...handle, async *entries() { throw new DOMException('I/O error', 'NotReadableError'); } }];
         } else yield [name, handle];
       }

@@ -101,6 +101,7 @@ export function splitGenres(values) {
   const out = [];
   const seen = new Set();
   for (const value of values ?? []) {
+    // eslint-disable-next-line no-control-regex -- NUL separates ID3v2.4 values
     for (const part of value.split(/[;\u0000]/)) {
       const genre = part.trim().replace(/\s+/g, ' ');
       const key = genre.toLowerCase();

@@ -9,8 +9,11 @@
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
     "test:e2e": "node --test --test-concurrency=1 test/e2e/*.test.mjs",
-    "test:all": "npm test && npm run typecheck && npm run test:rip && npm run test:e2e",
+    "test:all": "npm test && npm run typecheck && npm run lint && npm run test:rip && npm run lint:rip && npm run test:e2e",
     "typecheck": "tsc -p .",
+    "lint": "eslint .",
+    "lint:rip": "uv run --project scripts/rip ruff check scripts/rip && uv run --project scripts/rip ruff format --check scripts/rip",
+    "format:rip": "uv run --project scripts/rip ruff format scripts/rip",
     "icons": "node scripts/make-icons.mjs",
     "scan-dir": "node scripts/scan-dir.mjs",
     "fuzz:parsers": "node scripts/fuzz-parsers.mjs",
@@ -23,7 +26,10 @@
     "node": ">=20"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
     "fast-check": "4.11.0",
+    "globals": "17.15.0",
     "playwright-core": "1.64.1",
     "typescript": "7.0.2"
   }

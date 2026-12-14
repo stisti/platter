@@ -135,7 +135,7 @@ export class MusicSource extends EventTarget {
   /** Cheapest possible "is the folder really there?" test: list its first entry. */
   async _probe(root) {
     try {
-      // eslint-disable-next-line no-unused-vars
+      // eslint-disable-next-line no-unused-vars -- only whether there is a first entry matters
       for await (const _ of root.keys()) break;
       return 'connected';
     } catch (err) {
