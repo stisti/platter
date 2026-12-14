@@ -6,14 +6,17 @@ Platter is a music player PWA for a Chromebook: it reads music from a user-chose
 
 ## Commands
 
-No build step — `app/` is served as-is. The one runtime dependency, SQLite WASM for the Query page, is vendored in `app/vendor/sqlite/` (README "Development" says how to update it). Node >= 20; the dev dependencies are `playwright-core`, `typescript` (a checker only: see "Type checking" below) and `fast-check` (property tests).
+No build step — `app/` is served as-is. The one runtime dependency, SQLite WASM for the Query page, is vendored in `app/vendor/sqlite/` (README "Development" says how to update it). Node >= 20; the dev dependencies are `playwright-core`, `typescript` (a checker only: see "Type checking" below), `fast-check` (property tests) and `eslint` (with `@eslint/js` and `globals`).
 
 ```sh
 npm start                     # dev server on http://localhost:7373 (PORT=… to change)
 npm test                      # unit tests: node --test test/*.test.mjs
 npm run test:e2e              # real app in headless Chromium, serial
 npm run typecheck             # tsc over the JSDoc types of the modules in tsconfig.json; emits nothing
-npm run test:all              # unit + typecheck + rip + e2e
+npm run lint                  # ESLint (recommended rules) over app/, test/, scripts/*.mjs; no JS formatter
+npm run lint:rip              # ruff check + ruff format --check over scripts/rip
+npm run format:rip            # ruff format the ripper (single quotes, 120 columns: settings in scripts/rip/pyproject.toml)
+npm run test:all              # unit + typecheck + lint + rip + lint:rip + e2e
 node --test test/library.test.mjs                        # one file
 node --test --test-name-pattern='various' test/*.test.mjs  # tests matching a name
 node scripts/scan-dir.mjs /path/to/music --albums        # how the library logic reads a real folder
@@ -25,11 +28,11 @@ npm run test:rip -- -k gnudb  # ripper tests matching a name (pytest; other pyte
 npm run years -- lookup       # find original release years for old rips; writes a plan, changes nothing
 ```
 
-The CD ripper (`scripts/rip/platter_rip.py`) is separate from the web app: Chrome cannot read audio CDs, and the ChromeOS Linux kernel has no CD driver (no `/dev/sr0`/`/dev/sg*`), so it sends SCSI commands through `/dev/bsg/*` with the SG_IO v4 ioctl. Its deps are in `scripts/rip/pyproject.toml` + `uv.lock` (add with `uv add --project scripts/rip`). Its tests are plain pytest (`scripts/rip/test_*.py`): `assert`, fixtures and `parametrize`, grouped in `Test…` classes; shared fixtures (`kitaro`, a real disc's TOC; `logs`; `sleeps`, which stubs `time.sleep`) are in `conftest.py`, shared fakes (`FakeDrive`, `Clock`) in `helpers.py`. `scripts/rip/platter_years.py` shares that environment and the ripper's MusicBrainz code: it adds `ORIGINALDATE` to existing files (the only code that modifies files already on the drive; it rewrites each file via a verified local copy and never changes existing tags). It rips into `~/.cache/platter-rip/` and copies the finished album into the music folder (`$PLATTER_MUSIC_DIR` or `--dest`) — only FLAC + `cover.jpg`; the app finds them on rescan. Then, if the user set `backup_command` in `~/.config/platter-rip.json` (or passed `--backup`), it runs that command on the new album folder: split with `shlex`, never through a shell, `%s`/`%r` filled in per word. README "Ripping CDs" documents it. Its property tests (`scripts/rip/test_*_properties.py`, Hypothesis, the `dev` dependency group, which `npm run rip`/`years` skip; settings in `conftest.py`, disc generators in `strategies.py`; patch with `mock.patch` inside a `@given` test, not `monkeypatch`, which Hypothesis would share between examples) state the rules of the TOC and disc IDs, AccurateRip, the reader (a track reported clean is exactly what the disc holds), names, the backup command, GnuDB parsing, MCDI, name matching, the plan file and album grouping. A failure prints a `@reproduce_failure` line; don't retry it away.
+The CD ripper (`scripts/rip/platter_rip.py`) is separate from the web app: Chrome cannot read audio CDs, and the ChromeOS Linux kernel has no CD driver (no `/dev/sr0`/`/dev/sg*`), so it sends SCSI commands through `/dev/bsg/*` with the SG_IO v4 ioctl. Its deps (and ruff, a dev dependency) are in `scripts/rip/pyproject.toml` + `uv.lock` (add with `uv add --project scripts/rip`). Its tests are plain pytest (`scripts/rip/test_*.py`): `assert`, fixtures and `parametrize`, grouped in `Test…` classes; shared fixtures (`kitaro`, a real disc's TOC; `logs`; `sleeps`, which stubs `time.sleep`) are in `conftest.py`, shared fakes (`FakeDrive`, `Clock`) in `helpers.py`. `scripts/rip/platter_years.py` shares that environment and the ripper's MusicBrainz code: it adds `ORIGINALDATE` to existing files (the only code that modifies files already on the drive; it rewrites each file via a verified local copy and never changes existing tags). It rips into `~/.cache/platter-rip/` and copies the finished album into the music folder (`$PLATTER_MUSIC_DIR` or `--dest`) — only FLAC + `cover.jpg`; the app finds them on rescan. Then, if the user set `backup_command` in `~/.config/platter-rip.json` (or passed `--backup`), it runs that command on the new album folder: split with `shlex`, never through a shell, `%s`/`%r` filled in per word. README "Ripping CDs" documents it. Its property tests (`scripts/rip/test_*_properties.py`, Hypothesis, the `dev` dependency group, which `npm run rip`/`years` skip; settings in `conftest.py`, disc generators in `strategies.py`; patch with `mock.patch` inside a `@given` test, not `monkeypatch`, which Hypothesis would share between examples) state the rules of the TOC and disc IDs, AccurateRip, the reader (a track reported clean is exactly what the disc holds), names, the backup command, GnuDB parsing, MCDI, name matching, the plan file and album grouping. A failure prints a `@reproduce_failure` line; don't retry it away.
 
 - Use `http://localhost:7373`, not `penguin.linux.test`: Chrome only grants folder access on localhost or HTTPS.
 - E2E tests need a Chromium (`$CHROME_PATH`, a Playwright download via `npx playwright-core install chromium`, or a system one — see `scripts/find-chrome.mjs`). Without one they are **skipped** locally but **fail** when `CI` is set.
-- There is no linter or formatter configured.
+- Linters: ESLint for the JavaScript (`eslint.config.js`, globals per place the code runs: browser, service worker, Node), ruff for the ripper's Python (lint and format). Both run in PR CI and must pass. Disable a rule only on the line it is wrong for, with the reason (`-- why` / `# noqa: X  # why`).
 
 ## Architecture
 
@@ -67,5 +70,5 @@ Keep new library/tag logic in the pure modules so it stays testable in Node. Tes
 
 ## Release / CI
 
-- `pr.yml`: unit + e2e tests on every PR.
+- `pr.yml`: unit tests, typecheck, linters, ripper and e2e tests on every PR.
 - `pages.yml`: on push to `main`, deploys `app/` to GitHub Pages **only if the version differs from the live site**. Merging alone publishes nothing; a version bump releases what has accumulated on `main`. Don't bump the version unless asked to release.
