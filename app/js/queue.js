@@ -66,7 +66,8 @@ export class PlayQueue {
 
   clear() {
     this.items = [];
-    this._original = null;
+    // While shuffled, songs added from now on still have an order to go back to.
+    this._original = this.shuffle ? [] : null;
     this.index = -1;
   }
 
@@ -216,6 +217,8 @@ export class PlayQueue {
       const order = Array.isArray(data.original) ? data.original.map((i) => this.items[i]) : null;
       const valid = order && order.length === this.items.length && order.every(Boolean) && new Set(order).size === order.length;
       this._original = valid ? order : this.items.slice();
+    } else {
+      this._original = null;
     }
   }
 }

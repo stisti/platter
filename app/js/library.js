@@ -70,9 +70,13 @@ export function keyOf(s) {
   return String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-/** Search form: additionally ignores accents, so "bjork" finds "Björk". */
+/**
+ * Search form: additionally ignores accents, so "bjork" finds "Björk". A Greek
+ * sigma lower-cases to "ς" at the end of a word and to "σ" elsewhere; both
+ * become "σ", so "ΜΑΣ", typed on the way to "ΜΑΣΚΑ", still finds it.
+ */
 export function fold(s) {
-  return String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  return String(s ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ς/g, 'σ');
 }
 
 /**
@@ -270,6 +274,9 @@ function compareTracksInAlbum(a, b) {
   );
 }
 
+/** Code unit order, as IndexedDB orders its keys. */
+const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
 function compareAlbumsChronologically(a, b) {
   return (a.year ?? 9999) - (b.year ?? 9999) || collator.compare(a.title, b.title);
 }
@@ -279,7 +286,11 @@ function compareAlbumsChronologically(a, b) {
  *   library built before). Each gets the derived `_` fields of a Track.
  */
 export function buildLibrary(trackRecords) {
-  const records = Array.isArray(trackRecords) ? trackRecords : [...trackRecords];
+  // In path order, whatever order they come in: where tracks disagree (an
+  // album artist spelt "ABBA" in one file and "abba" in another), the first
+  // one decides what is shown. A scan hands over tracks in the order they
+  // were read, the store in path order, and both must give the same library.
+  const records = [...trackRecords].sort(byPath);
   adoptFolderTags(records);
   const tracks = resolveAlbumArtists(records);
   const albums = groupAlbums(tracks);

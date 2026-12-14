@@ -363,3 +363,24 @@ test('search ignores punctuation', () => {
   assert.deepEqual(titles(searchLibrary(lib, '喜多郎').artists), ['喜多郎']);
   assert.deepEqual(searchLibrary(lib, '...').tracks, []);
 });
+
+test('a library is the same whatever order its tracks come in: spellings come from the first path', () => {
+  // A scan hands over tracks in the order they were read, the store in path
+  // order; the shown spelling of an album artist must not flip between them.
+  const records = () => [
+    track('Music/ABBA/Gold/02.flac', { TITLE: 'Waterloo', ARTIST: 'abba', ALBUM: 'Gold', TRACKNUMBER: 2 }),
+    track('Music/ABBA/Gold/01.flac', { TITLE: 'Dancing Queen', ARTIST: 'ABBA', ALBUM: 'Gold', TRACKNUMBER: 1 }),
+  ];
+  for (const list of [records(), records().reverse()]) {
+    const lib = buildLibrary(list);
+    assert.deepEqual(lib.sortedAlbums.map((a) => a.artist), ['ABBA']);
+    assert.deepEqual(lib.sortedArtists.map((a) => a.name), ['ABBA']);
+  }
+});
+
+test('search finds Greek text however a sigma is written', () => {
+  // "Σ" lower-cases to "ς" at the end of a word, so a query typed letter by
+  // letter in capitals ends in "ς" where the title has "σ".
+  const lib = buildLibrary([track('1.flac', { TITLE: 'ΜΑΣΚΑ', ARTIST: 'Χ', ALBUM: 'Ψ' })]);
+  for (const query of ['ΜΑΣ', 'μας', 'μασ', 'ΜΑΣΚΑ']) assert.deepEqual(titles(searchLibrary(lib, query).tracks), ['ΜΑΣΚΑ'], query);
+});

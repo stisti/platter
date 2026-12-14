@@ -206,3 +206,18 @@ test('restore tolerates missing and damaged data', () => {
   q.setShuffle(false);
   assert.deepEqual(ids(q).slice().sort(), ['a', 'b']);
 });
+
+test('clearing the queue while shuffled still keeps the order of what is added next', () => {
+  const q = new PlayQueue({ random: seeded(4) });
+  q.setShuffle(true);
+  q.clear();
+  q.add(['a', 'b', 'c']);
+  q.move(0, 2);
+  q.setShuffle(false);
+  assert.deepEqual(ids(q), ['a', 'b', 'c']);
+  q.clear();
+  q.restore({ items: ['a'], index: 0, shuffle: false });
+  q.setShuffle(true);
+  q.setShuffle(false);
+  assert.deepEqual(ids(q), ['a'], 'a queue restored unshuffled has no shuffled order left over');
+});
