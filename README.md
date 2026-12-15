@@ -463,7 +463,8 @@ app/
     source.js                   the folder handle: permission and connected/disconnected state
     queue.js, player.js         play queue; audio playback with next-track preloading
     eq.js, equalizer.js         equalizer bands, presets and their maths; the Web Audio filters
-    playlists.js, db.js         playlists; IndexedDB storage
+    playlists.js                playlists, and what each one plays now (both kinds)
+    db.js                       IndexedDB storage
     genres.js, sqlrows.js       genre families; the library as SQL tables (schema and rows)
     sqldb.js                    SQLite in memory: loading it, filling it, running queries
     librarysql.js               SQL over the library: kept fresh, setup SQL, saved queries, results as songs/albums

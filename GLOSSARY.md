@@ -35,3 +35,18 @@ _Avoid_: query service, database (that is `LibraryDatabase` inside it).
 the built library, playlists and covers, with the setup SQL run after each
 fill. A throwaway copy: nothing in it is stored, and it is refilled lazily,
 on the first query after something it was filled from changed.
+
+**Playlist**: a named list of songs the owner keeps. Either a list of chosen
+songs, by path, in the owner's order (the same song may be in it twice), or a
+**Smart playlist**. _Avoid_: mix, list.
+
+**Smart playlist**: a **Playlist** whose songs are whatever its saved query
+returns from the **SQL copy** at the time, in the query's order. It has no
+songs of its own, so none can be added, moved or removed. _Avoid_: dynamic
+playlist, saved query (that is a Query page query kept by name).
+
+**Playlist songs**: what a **Playlist** plays now: its songs that are in the
+library, in order, and a count of those that are not ("not found"). The same
+rule for both kinds. For a **Smart playlist** whose query cannot run, the
+answer is none, and why. _Avoid_: playlist tracks (that is the SQL
+table of chosen songs).

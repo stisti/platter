@@ -12,7 +12,7 @@
 // playlist brings its query here (prefs.queryPlaylist says which playlist),
 // and "Update playlist" puts the edited query back.
 
-import { QueryError } from '../sqldb.js';
+import { explainSqlError } from '../librarysql.js';
 import { isSmart } from '../playlists.js';
 import { h, icon, iconButton, plural, formatLength, promptDialog, confirmDialog, toast } from './dom.js';
 import { pageHeader, emptyState, albumGrid, trackRow, virtualList } from './views.js';
@@ -165,8 +165,11 @@ export function queryView(app) {
   const updatePlaylist = async () => {
     const text = editor.value;
     // Only a query that reads and gives a list of songs: the playlist must not break.
-    if (!(await app.smartQueryOk(text, `“${editing.name}” was not changed.`))) return;
-    await app.playlists.setSql(editing.id, text);
+    const { problem } = await app.playlists.setSql(editing.id, text);
+    if (problem) {
+      toast(`“${editing.name}” was not changed. ${problem}`, { kind: 'error', duration: 8000 });
+      return;
+    }
     app.endSmartEdit();
     toast(`Updated “${editing.name}”`);
     app.navigate(`#/playlist/${encodeURIComponent(editing.id)}`);
@@ -262,8 +265,7 @@ export function queryView(app) {
     fillSchema();
     refreshSetupStatus();
     if (error) {
-      const message = error instanceof QueryError ? error.message : `SQLite could not be started: ${error?.message ?? error}`;
-      results.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, message));
+      results.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, explainSqlError(error)));
       return;
     }
     results.replaceChildren(...resultView(app, result, ran, () => showResults()).filter(Boolean));

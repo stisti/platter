@@ -26,6 +26,19 @@ const SETUP_KEY = 'sqlSetup';
 /** @typedef {{ name: string, sql: string }} SavedQuery */
 
 /**
+ * What to tell the owner about an error from run() or playlistSongs(): the
+ * QueryError's own message (an error in the SQL, or a query that cannot be a
+ * smart playlist's), or that SQLite could not be started.
+ * @param {unknown} err
+ * @returns {string}
+ */
+export function explainSqlError(err) {
+  if (err instanceof QueryError) return err.message;
+  const message = err instanceof Error ? err.message : String(err);
+  return `SQLite could not be started: ${message}`;
+}
+
+/**
  * Small settings storage: IndexedDB `kv` in the app (`kvStore` in db.js), a Map in tests.
  * @typedef {object} KeyValueStore
  * @property {(key: string) => Promise<any>} get
@@ -42,8 +55,7 @@ const SETUP_KEY = 'sqlSetup';
  * @property {'songs'|'albums'|'table'|'none'} kind
  *   songs: a `path` column; albums: `album_key` and no `path`; none: no result columns at all
  * @property {Track[]} [tracks]  songs: the library's tracks, each once, in result order
- * @property {number} [missing]  songs: distinct paths that are not songs in the library
- *   (gone from the library, or a duplicate copy it leaves out)
+ * @property {number} [missing]  songs: distinct paths that are not in the library
  * @property {Album[]} [albums]  albums: the library's albums, each once, in result order
  */
 
@@ -189,8 +201,10 @@ function readResult(lib, { columns, rows }) {
       const path = row[at];
       if (seen.has(path)) continue;
       seen.add(path);
+      // A duplicate copy is in the library too (it is only left out of the
+      // lenses), so it plays, as it does in a playlist of chosen songs.
       const track = lib.tracks.get(path);
-      if (track && !track._dup) tracks.push(track);
+      if (track) tracks.push(track);
       else missing++;
     }
     return { kind: 'songs', tracks, missing };

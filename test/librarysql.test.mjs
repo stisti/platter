@@ -3,7 +3,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { LibrarySql } from '../app/js/librarysql.js';
+import { LibrarySql, explainSqlError } from '../app/js/librarysql.js';
 import { QueryError } from '../app/js/sqldb.js';
 import { buildLibrary } from '../app/js/library.js';
 import { nodeSqlite } from './helpers/sqlite.mjs';
@@ -133,15 +133,24 @@ test('unreadable saved queries or setup SQL are left out', async () => {
   assert.deepEqual(broken.saved, []);
 });
 
-test('a result with a path column is songs: each once, without duplicate copies or songs not in the library', async () => {
+test('a result with a path column is songs: each once, a duplicate copy too, and a count of paths not in the library', async () => {
   const { sql, library } = librarySql();
   const result = await sql.run(`
     SELECT column1 AS path, 'x' AS album_key FROM (VALUES ('${THUNDER_ROAD}'), ('${THUNDER_ROAD}'), ('${DUPLICATE}'), ('Nowhere/gone.flac'))`);
   assert.equal(result.kind, 'songs', 'path wins over album_key');
   assert.equal(result.rows.length, 4, 'the rows are all there for the table view');
-  assert.deepEqual(result.tracks, [library.current.tracks.get(THUNDER_ROAD)], "the library's own track");
-  assert.equal(result.missing, 2);
+  const { tracks } = library.current;
+  assert.ok(tracks.get(DUPLICATE)._dup, 'the library leaves this copy out of its lenses');
+  // A duplicate copy is still in the library and plays, as it does in a playlist of chosen songs.
+  assert.deepEqual(result.tracks, [tracks.get(THUNDER_ROAD), tracks.get(DUPLICATE)], "the library's own tracks");
+  assert.equal(result.missing, 1);
   assert.ok(result.ms >= 0);
+});
+
+test('an error is told as its QueryError message, or as SQLite not starting', () => {
+  assert.equal(explainSqlError(new QueryError('no such table: nowhere')), 'no such table: nowhere');
+  assert.equal(explainSqlError(new Error('fetch failed')), 'SQLite could not be started: fetch failed');
+  assert.equal(explainSqlError('offline'), 'SQLite could not be started: offline');
 });
 
 test('a result with album_key is albums; unknown keys are left out', async () => {
