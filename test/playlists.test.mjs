@@ -36,7 +36,7 @@ async function playlistsApp({ saved = [], loadSqlite = async () => sqlite3 } = {
   const store = memoryPlaylistStore(saved);
   /** @type {LibrarySql} */
   let sql = null;
-  const playlists = new Playlists({ store, library, smartSongs: (query) => sql.playlistSongs(query) });
+  const playlists = new Playlists({ store, library, songsOfQuery: (query) => sql.playlistSongs(query) });
   const covers = Object.assign(new EventTarget(), { has: () => false });
   const kv = { get: async () => undefined, put: async () => {} };
   sql = new LibrarySql({ library, playlists, covers, kv, loadSqlite });
@@ -173,7 +173,7 @@ test('playlists that cannot be read are none', async () => {
   const playlists = new Playlists({
     store: { getAll: async () => { throw new Error('closed'); }, put: async () => {}, delete: async () => {} },
     library: { current: null },
-    smartSongs: async () => { throw new Error('unused'); },
+    songsOfQuery: async () => { throw new Error('unused'); },
   });
   await playlists.init();
   assert.deepEqual(playlists.list, []);

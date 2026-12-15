@@ -54,7 +54,7 @@ const library = new LibraryState({ store: trackStore });
 const covers = new CoverStore();
 // Library SQL is made with the playlists (it listens to them), so the
 // playlists reach it through a function that looks it up when called.
-const playlists = new Playlists({ store: playlistStore, library, smartSongs: (sql) => app.sql.playlistSongs(sql) });
+const playlists = new Playlists({ store: playlistStore, library, songsOfQuery: (sql) => app.sql.playlistSongs(sql) });
 
 const app = {
   supported: MusicSource.supported,

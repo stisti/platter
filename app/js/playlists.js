@@ -51,20 +51,24 @@ function newId() {
 
 const NO_SONGS = Object.freeze({ tracks: [], missing: 0, truncated: false, problem: null });
 
+/**
+ * All of the user's playlists: their records, kept in `store`, and the Playlist songs of each.
+ * Sends `change` (`detail.id`) after each saved change.
+ */
 export class Playlists extends EventTarget {
   /**
    * @param {object} o
    * @param {PlaylistStore} o.store  where the records are saved
    * @param {{ current: Library }} o.library  Library state: whose songs a path finds
-   * @param {(sql: string) => Promise<{ tracks: Track[], missing: number, truncated: boolean }>} o.smartSongs
-   *   runs a smart playlist's query (Library SQL's playlistSongs); throws QueryError for
+   * @param {(sql: string) => Promise<{ tracks: Track[], missing: number, truncated: boolean }>} o.songsOfQuery
+   *   the songs a smart playlist's query gives (Library SQL's playlistSongs); throws QueryError for
    *   a query that cannot be a smart playlist's, anything else if SQLite could not start
    */
-  constructor({ store, library, smartSongs }) {
+  constructor({ store, library, songsOfQuery }) {
     super();
     this.store = store;
     this.library = library;
-    this.smartSongs = smartSongs;
+    this.songsOfQuery = songsOfQuery;
     /** @type {StoredPlaylist[]} sorted by name */
     this.list = [];
   }
@@ -105,7 +109,7 @@ export class Playlists extends EventTarget {
       return { tracks, missing: entries.length - tracks.length, truncated: false, problem: null };
     }
     try {
-      const { tracks, missing, truncated } = await this.smartSongs(playlist.sql);
+      const { tracks, missing, truncated } = await this.songsOfQuery(playlist.sql);
       return { tracks, missing, truncated, problem: null };
     } catch (err) {
       return { ...NO_SONGS, problem: explainSqlError(err) };
@@ -133,7 +137,7 @@ export class Playlists extends EventTarget {
    */
   async queryProblem(sql) {
     try {
-      await this.smartSongs(sql);
+      await this.songsOfQuery(sql);
       return null;
     } catch (err) {
       return explainSqlError(err);
