@@ -1163,7 +1163,7 @@ test('smart playlists: made from a query, they follow the library, keep their qu
 test('smart playlists: redrawn while scrolled down, the page stays where it was', { skip }, async () => {
   await withApp(async (app) => {
     const { page } = app;
-    const id = await page.evaluate(async () => (await window.platter.playlists.createSmart('Everything', 'SELECT path FROM songs ORDER BY title')).id);
+    const id = await page.evaluate(async () => (await window.platter.playlists.createSmart('Everything', 'SELECT path FROM songs ORDER BY title')).playlist.id);
     await page.goto(`${app.url}#/playlist/${id}`);
     await expectCount(page, '.smart-songs .track', SAMPLE_TRACKS);
     const scrolled = await page.evaluate(() => {
@@ -1185,8 +1185,15 @@ test('smart playlists: redrawn while scrolled down, the page stays where it was'
 test('smart playlists: a query that no longer works shows its error, and playing it says why', { skip }, async () => {
   await withApp(async (app) => {
     const { page } = app;
-    // Setup SQL can take away a view a smart playlist's query uses.
-    const id = await page.evaluate(async () => (await window.platter.playlists.createSmart('Broken', 'SELECT path FROM my_view')).id);
+    // Setup SQL can take away a view a smart playlist's query uses (a broken
+    // query can't be saved, so it worked when it was).
+    const id = await page.evaluate(async () => {
+      const { playlists, sql } = window.platter;
+      await sql.setSetup('CREATE VIEW my_view AS SELECT path FROM tracks');
+      const { playlist } = await playlists.createSmart('Broken', 'SELECT path FROM my_view');
+      await sql.setSetup('');
+      return playlist.id;
+    });
     await page.goto(`${app.url}#/playlist/${id}`);
     await expectTexts(page, '.query-error', ['no such table: my_view']);
     assert.equal(await page.locator('.hero p').textContent(), 'The query did not give a list of songs.');
@@ -1211,10 +1218,17 @@ test('smart playlists: a query that no longer works shows its error, and playing
     await page.locator('.card', { hasText: 'Broken' }).getByRole('button', { name: 'Play Broken' }).click();
     await expectToast(page, /“Broken” has no songs to play\. no such table: my_view/);
 
-    // An album list is not a list of songs either.
-    await page.evaluate((id) => window.platter.playlists.setSql(id, 'SELECT * FROM albums'), id);
+    // An album list is not a list of songs either: setup SQL can turn the view into one.
+    await page.evaluate(async (id) => {
+      const { playlists, sql } = window.platter;
+      await sql.setSetup('CREATE VIEW my_view AS SELECT path FROM tracks');
+      const { problem } = await playlists.setSql(id, 'SELECT * FROM my_view');
+      if (problem) throw new Error(problem);
+      await sql.setSetup('CREATE VIEW my_view AS SELECT * FROM albums');
+    }, id);
     await page.goto(`${app.url}#/playlist/${id}`);
     await eventually(() => page.locator('.query-error').textContent(), (text) => assert.match(text, /^A smart playlist's query must return a path column; this one returns the columns album_key, /));
+    assert.match(await page.locator('.hero p').textContent(), /did not give a list of songs/);
     assert.equal(await page.evaluate(() => window.platter.player.state), 'idle');
   });
 });

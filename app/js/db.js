@@ -74,6 +74,13 @@ export const trackStore = {
   setLastScan: (info) => db.put('kv', info, 'lastScan'),
 };
 
+/** The playlist records, as Playlists (playlists.js) uses them. */
+export const playlistStore = {
+  getAll: () => db.getAll('playlists'),
+  put: (playlist) => db.put('playlists', playlist),
+  delete: (id) => db.delete('playlists', id),
+};
+
 /** Small settings in the `kv` store, as Library SQL (librarysql.js) uses them. */
 export const kvStore = {
   get: (key) => db.get('kv', key),

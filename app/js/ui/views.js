@@ -7,9 +7,9 @@
 
 import { searchLibrary, compareText, keyOf } from '../library.js';
 import { isSmart } from '../playlists.js';
-import { QueryError, MAX_ROWS } from '../sqldb.js';
+import { MAX_ROWS } from '../sqldb.js';
 import {
-  h, icon, iconButton, formatTime, formatLength, plural, hueOf, openMenu, promptDialog, confirmDialog, toast,
+  h, icon, iconButton, formatTime, formatLength, plural, hueOf, openMenu, promptDialog, confirmDialog,
 } from './dom.js';
 
 // -------------------------------------------------------------- cover art
@@ -484,14 +484,13 @@ export function playlistsView(app) {
             menuLabel: p.name,
           });
         }
-        const tracks = () => p.tracks.map((path) => app.lib.tracks.get(path)).filter(Boolean);
-        const firstKey = tracks()[0]?._albumKey;
+        const firstKey = playlists.entries(p.id).find((e) => e.track)?.track._albumKey;
         return card(app, {
           href: `#/playlist/${encodeURIComponent(p.id)}`,
           art: coverArt(app, firstKey, { seed: p.id, placeholder: 'playlist' }),
           title: p.name,
           detail: plural(p.tracks.length, 'song'),
-          getTracks: tracks,
+          getTracks: () => app.playlistTracks(p),
           menuLabel: p.name,
         });
       }),
@@ -531,7 +530,7 @@ export function playlistView(app, id) {
   if (isSmart(playlist)) return smartPlaylistView(app, playlist);
   // Entries whose file is no longer in the library stay in the playlist (the
   // file may just be on a drive that hasn't been rescanned) but can't be played.
-  const entries = playlist.tracks.map((path, position) => ({ path, position, track: app.lib.tracks.get(path) ?? null }));
+  const entries = app.playlists.entries(id);
   const playable = entries.filter((e) => e.track);
   const tracks = playable.map((e) => e.track);
   const duration = tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
@@ -642,17 +641,9 @@ export function playlistView(app, id) {
  * query" changes the query in the Query page.
  */
 function smartPlaylistView(app, playlist) {
-  const songs = app.sql.playlistSongs(playlist.sql);
-  const why = (err) => (err instanceof QueryError ? err.message : `SQLite could not be started: ${err?.message ?? err}`);
+  const songs = app.playlists.songs(playlist.id);
   // Null: nothing to do. The page shows why; a menu or button says so too.
-  const getTracks = () =>
-    songs.then(
-      (s) => s.tracks,
-      (err) => {
-        toast(`“${playlist.name}” has no songs to play. ${why(err)}`, { kind: 'error', duration: 8000 });
-        return null;
-      },
-    );
+  const getTracks = () => app.playlistTracks(playlist, songs);
   const withTracks = (fn) => async () => {
     const tracks = await getTracks();
     if (tracks) fn(tracks);
@@ -672,38 +663,34 @@ function smartPlaylistView(app, playlist) {
     disposed = true;
     clearTimeout(slow);
   });
-  songs.then(
-    ({ tracks, missing, truncated }) => {
-      clearTimeout(slow);
-      if (disposed) return;
-      body.style.minHeight = '';
-      const cover = coverArt(app, tracks[0]?._albumKey, { seed: playlist.id, placeholder: 'smart' });
-      art.replaceWith(cover);
-      art = cover;
-      const duration = tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
-      facts.textContent = [
-        plural(tracks.length, 'song'),
-        duration ? formatLength(duration) : null,
-        missing ? `${missing.toLocaleString()} not in the library` : null,
-        truncated ? `the query stopped at ${MAX_ROWS.toLocaleString()} rows` : null,
-      ].filter(Boolean).join(' · ');
-      const row = (i) => trackRow(app, tracks[i], { list: tracks, index: i, showAlbum: true });
-      body.replaceChildren(
-        !tracks.length
-          ? emptyState('smart', 'No songs match the query', 'Songs it finds appear here, for example after a scan adds them.')
-          : tracks.length > 200
-            ? virtualList(app, { count: tracks.length, rowHeight: 52, renderRow: row })
-            : h('div', { class: 'tracks' }, tracks.map((_, i) => row(i))),
-      );
-    },
-    (err) => {
-      clearTimeout(slow);
-      if (disposed) return;
-      body.style.minHeight = '';
+  songs.then(({ tracks, missing, truncated, problem }) => {
+    clearTimeout(slow);
+    if (disposed) return;
+    body.style.minHeight = '';
+    if (problem) {
       facts.textContent = 'The query did not give a list of songs.';
-      body.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, why(err)));
-    },
-  );
+      body.replaceChildren(h('pre', { class: 'query-error', role: 'alert' }, problem));
+      return;
+    }
+    const cover = coverArt(app, tracks[0]?._albumKey, { seed: playlist.id, placeholder: 'smart' });
+    art.replaceWith(cover);
+    art = cover;
+    const duration = tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
+    facts.textContent = [
+      plural(tracks.length, 'song'),
+      duration ? formatLength(duration) : null,
+      missing ? `${missing.toLocaleString()} not in the library` : null,
+      truncated ? `the query stopped at ${MAX_ROWS.toLocaleString()} rows` : null,
+    ].filter(Boolean).join(' · ');
+    const row = (i) => trackRow(app, tracks[i], { list: tracks, index: i, showAlbum: true });
+    body.replaceChildren(
+      !tracks.length
+        ? emptyState('smart', 'No songs match the query', 'Songs it finds appear here, for example after a scan adds them.')
+        : tracks.length > 200
+          ? virtualList(app, { count: tracks.length, rowHeight: 52, renderRow: row })
+          : h('div', { class: 'tracks' }, tracks.map((_, i) => row(i))),
+    );
+  });
 
   return h(
     'div',
