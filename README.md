@@ -12,6 +12,8 @@ Nothing is uploaded anywhere. The music stays on the drive; Platter only reads
 it. The library index, cover thumbnails and playlists are stored locally in
 Chrome.
 
+<a href="docs/screenshots/Platter_Artists_view.png"><img src="docs/screenshots/Platter_Artists_view.png" width="640" alt="Platter's Artists view: a grid of round artist pictures, the sidebar with the views and playlists, the queue open on the right, and the player bar at the bottom"></a>
+
 How it all works, explained for readers new to Chromebooks or web apps (how
 a browser plays FLAC, how a web page can read a USB drive, what happens when
 the drive is unplugged): the
@@ -79,6 +81,8 @@ sound between them more than either alone. The switch turns the equalizer off
 without losing the settings, and the button in the player bar is lit while it
 is on. The setting is remembered.
 
+<a href="docs/screenshots/Platter_equalizer.png"><img src="docs/screenshots/Platter_equalizer.png" width="560" alt="The equalizer panel with the More bass preset: ten sliders from 31 Hz to 16 kHz, the curve they make, and a note that the music was turned down 7.1 dB to make room for the boost"></a>
+
 When a band is boosted, Platter turns all the music down by as much as the
 loudest point of the curve (the panel says by how much), so that a boost
 cannot push loud passages past the maximum and distort them. Boosting the bass
@@ -127,6 +131,8 @@ views cannot answer, such as "80s rock" or "the first album of each artist".
 Type SQL and press **Ctrl+Enter** (or **Run**). *Examples…* has a few to start
 from; **Save…** keeps a query under a name, and a click on its name runs it
 again.
+
+<a href="docs/screenshots/Platter_query_playlists.png"><img src="docs/screenshots/Platter_query_playlists.png" width="560" alt="The Query page: a SQL query listing Mike Oldfield's songs in release order, saved queries under it, the tables on the right, and the result as 122 songs with Play, Shuffle, Save as playlist and Save as smart playlist"></a>
 
 How a result is shown depends on its columns:
 
