@@ -175,10 +175,30 @@ const app = {
 
   // ---------------------------------------------------------- playlists
 
+  /**
+   * Runs `change`, a change to what is stored (a playlist, a saved query). If it
+   * cannot be saved nothing has changed: the user is told, and the answer is false.
+   * @param {() => Promise<unknown>} change
+   * @returns {Promise<boolean>}
+   */
+  async saved(change) {
+    try {
+      await change();
+      return true;
+    } catch (err) {
+      console.warn('Not saved:', err);
+      const why = err?.name === 'QuotaExceededError' ? 'There is no storage space left.' : `Chrome could not store it (${err?.message || err}).`;
+      toast(`Your change was not saved. ${why}`, { kind: 'error', duration: 8000 });
+      return false;
+    }
+  },
+
   async createPlaylist(tracks = []) {
     const name = await promptDialog({ title: 'New playlist', label: 'Playlist name', okLabel: 'Create' });
     if (!name) return null;
-    const playlist = await this.playlists.create(name, tracks.filter(Boolean).map((t) => t.path));
+    let playlist;
+    const paths = tracks.filter(Boolean).map((t) => t.path);
+    if (!(await this.saved(async () => (playlist = await this.playlists.create(name, paths))))) return null;
     this.navigate(`#/playlist/${encodeURIComponent(playlist.id)}`);
     return playlist;
   },
@@ -192,12 +212,11 @@ const app = {
     });
     if (!choice) return;
     let playlist;
-    if (choice.create) playlist = await this.playlists.create(choice.create, paths);
-    else {
-      playlist = this.playlists.get(choice.id);
-      await this.playlists.addTracks(choice.id, paths);
-    }
-    if (!playlist) return;
+    const saved = await this.saved(async () => {
+      if (choice.create) playlist = await this.playlists.create(choice.create, paths);
+      else if (await this.playlists.addTracks(choice.id, paths)) playlist = this.playlists.get(choice.id);
+    });
+    if (!saved || !playlist) return;
     toast(`Added to “${playlist.name}”`, {
       action: { label: 'Open', onClick: () => this.navigate(`#/playlist/${encodeURIComponent(playlist.id)}`) },
     });
@@ -217,7 +236,8 @@ const app = {
     if (problem) return refused(problem);
     const chosen = await promptDialog({ title: 'New smart playlist', label: 'Playlist name', value: name, okLabel: 'Create' });
     if (!chosen) return null;
-    const made = await this.playlists.createSmart(chosen, sql);
+    let made;
+    if (!(await this.saved(async () => (made = await this.playlists.createSmart(chosen, sql))))) return null;
     if (made.problem) return refused(made.problem);
     this.navigate(`#/playlist/${encodeURIComponent(made.playlist.id)}`);
     return made.playlist;

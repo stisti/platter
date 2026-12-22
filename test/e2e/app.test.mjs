@@ -1487,3 +1487,40 @@ test('equalizer: if its sound engine will not start, playback pauses and says so
     await expectToast(page, /Press play to start the music/);
   });
 });
+
+test('playlists and saved queries: a change that cannot be saved says so and leaves things as they were', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    const id = await page.evaluate(async () => (await window.platter.playlists.create('Keeper', ['Pink Floyd/Animals/02 - Dogs.flac'])).id);
+    await page.evaluate(() => {
+      // As when the disk is full: every write to IndexedDB is refused.
+      IDBObjectStore.prototype.put = IDBObjectStore.prototype.delete = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    const refused = async () => {
+      await expectToast(page, /Your change was not saved\. There is no storage space left\./);
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    };
+
+    await page.getByRole('button', { name: 'New playlist' }).first().click();
+    await page.locator('dialog .text-input').fill('Lost');
+    await page.locator('dialog').getByRole('button', { name: 'Create' }).click();
+    await refused();
+    await expectTexts(page, '#side-playlists .nav-link', ['Keeper']);
+
+    await page.goto(`${app.url}#/playlist/${id}`);
+    await page.locator('.hero').getByRole('button', { name: 'More options' }).click();
+    await page.locator('.menu-item', { hasText: 'Delete playlist' }).click();
+    await page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
+    await refused();
+    assert.equal(await page.locator('.hero h1').textContent(), 'Keeper', 'still there, and still open');
+
+    await page.goto(`${app.url}#/query`);
+    await page.locator('.query-setup summary').click();
+    await page.getByRole('textbox', { name: 'Setup SQL' }).fill('-- mine');
+    await page.getByRole('button', { name: 'Save and apply' }).click();
+    await refused();
+    assert.equal(await page.evaluate(() => window.platter.prefs.querySetupDraft), '-- mine', 'the text is kept as a draft');
+  });
+});

@@ -506,7 +506,7 @@ function playlistItems(app, playlist) {
       icon: 'edit',
       onClick: async () => {
         const name = await promptDialog({ title: 'Rename playlist', label: 'Playlist name', value: playlist.name, okLabel: 'Rename' });
-        if (name) app.playlists.rename(playlist.id, name);
+        if (name) app.saved(() => app.playlists.rename(playlist.id, name));
       },
     },
     {
@@ -515,10 +515,7 @@ function playlistItems(app, playlist) {
       danger: true,
       onClick: async () => {
         const ok = await confirmDialog({ title: `Delete “${playlist.name}”?`, message: 'The playlist is removed. Your music files are not touched.', okLabel: 'Delete', danger: true });
-        if (ok) {
-          await app.playlists.remove(playlist.id);
-          app.navigate('#/playlists');
-        }
+        if (ok && (await app.saved(() => app.playlists.remove(playlist.id)))) app.navigate('#/playlists');
       },
     },
   ];
@@ -536,13 +533,14 @@ export function playlistView(app, id) {
   const duration = tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
   const missing = entries.length - playable.length;
 
+  const move = (from, to) => app.saved(() => app.playlists.move(id, from, to));
   let dragFrom = null;
   const rows = entries.map((entry) => {
     const { position } = entry;
     const moveItems = [
-      { label: 'Move up', icon: 'up', disabled: position === 0, onClick: () => app.playlists.move(id, position, position - 1) },
-      { label: 'Move down', icon: 'down', disabled: position === entries.length - 1, onClick: () => app.playlists.move(id, position, position + 1) },
-      { label: 'Remove from this playlist', icon: 'trash', danger: true, onClick: () => app.playlists.removeAt(id, position) },
+      { label: 'Move up', icon: 'up', disabled: position === 0, onClick: () => move(position, position - 1) },
+      { label: 'Move down', icon: 'down', disabled: position === entries.length - 1, onClick: () => move(position, position + 1) },
+      { label: 'Remove from this playlist', icon: 'trash', danger: true, onClick: () => app.saved(() => app.playlists.removeAt(id, position)) },
     ];
     const handle = h('span', { class: 'drag-handle', title: 'Drag to reorder' }, icon('drag', 18));
     let row;
@@ -594,7 +592,7 @@ export function playlistView(app, id) {
       const after = row.classList.contains('drop-after');
       let to = position + (after ? 1 : 0);
       if (dragFrom < to) to--;
-      app.playlists.move(id, dragFrom, to);
+      move(dragFrom, to);
     });
     return row;
   });

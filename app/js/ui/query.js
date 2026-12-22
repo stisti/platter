@@ -131,7 +131,7 @@ export function queryView(app) {
   const save = async () => {
     const name = await promptDialog({ title: 'Save query', label: 'Name', value: savedName(), okLabel: 'Save' });
     if (!name) return;
-    await app.sql.saveQuery(name, editor.value);
+    if (!(await app.saved(() => app.sql.saveQuery(name, editor.value)))) return;
     toast(`Saved “${name}”`);
     app.rerender({ keepScroll: true });
   };
@@ -147,8 +147,7 @@ export function queryView(app) {
             iconButton('close', `Delete “${q.name}”`, async () => {
               const ok = await confirmDialog({ title: `Delete “${q.name}”?`, message: 'The saved query is removed.', okLabel: 'Delete', danger: true });
               if (!ok) return;
-              await app.sql.deleteQuery(q.name);
-              app.rerender({ keepScroll: true });
+              if (await app.saved(() => app.sql.deleteQuery(q.name))) app.rerender({ keepScroll: true });
             }, { size: 14, cls: 'chip-delete' }),
           ),
         ),
@@ -165,7 +164,8 @@ export function queryView(app) {
   const updatePlaylist = async () => {
     const text = editor.value;
     // Only a query that reads and gives a list of songs: the playlist must not break.
-    const { problem } = await app.playlists.setSql(editing.id, text);
+    let problem;
+    if (!(await app.saved(async () => ({ problem } = await app.playlists.setSql(editing.id, text))))) return;
     if (problem) {
       toast(`“${editing.name}” was not changed. ${problem}`, { kind: 'error', duration: 8000 });
       return;
@@ -226,8 +226,9 @@ export function queryView(app) {
         class: 'btn btn-small',
         type: 'button',
         onClick: async () => {
+          // Not saved: the text stays a draft.
+          if (!(await app.saved(() => app.sql.setSetup(setupEditor.value)))) return;
           setDraft(null);
-          await app.sql.setSetup(setupEditor.value);
           // Redrawing runs the query again, on tables refilled with the new setup.
           app.rerender({ keepScroll: true });
         },

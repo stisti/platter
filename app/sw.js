@@ -40,6 +40,7 @@ const ASSETS = [
   'js/playlists.js',
   'js/queue.js',
   'js/scanner.js',
+  'js/serial.js',
   'js/source.js',
   'js/genres.js',
   'js/sqldb.js',
