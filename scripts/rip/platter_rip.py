@@ -1454,6 +1454,11 @@ def main(argv=None):
     release = None
     if not any(r.get('source', 'MusicBrainz') == 'MusicBrainz' and not r.get('similar') for r in releases):
         log(f'Add this disc to MusicBrainz, or attach it to its release there: {toc.musicbrainz_submit_url()}')
+    if args.release and not releases:
+        raise SystemExit(
+            f'--release {args.release}: no releases were found for this disc, so there is none to pick. Attach the '
+            'disc to its release on MusicBrainz (link above) and try again, or give --artist and --album.'
+        )
     if releases:
         log(f'{releases[0].get("source", "MusicBrainz")}:')
         for n, r in enumerate(releases, 1):

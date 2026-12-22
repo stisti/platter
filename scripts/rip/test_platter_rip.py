@@ -1027,3 +1027,30 @@ class TestReadOffset:
         insert(THREE_TRACKS)
         with pytest.raises(SystemExit, match='Could not find the offset'):
             pr.main(['--find-offset'])
+
+
+class TestReleaseOption:
+    @pytest.mark.parametrize('choice', ['1', 'c0b9e0a5-1b0f-4d8a-9d3c-0f6f2f0a8f11'])
+    def test_it_is_refused_when_no_release_was_found(self, insert, tmp_path, choice):
+        insert(THREE_TRACKS)
+        with pytest.raises(SystemExit, match=f'--release {choice}: no releases were found'):
+            pr.main(['--dest', str(tmp_path), '--offset', '0', '--release', choice])
+
+    def test_without_it_an_unknown_disc_is_still_looked_at(self, insert):
+        insert(THREE_TRACKS)
+        assert pr.main(['--info', '--offset', '0']) == 0
+
+
+class TestWholeRip:
+    def test_a_disc_ends_up_in_the_music_folder(self, monkeypatch, insert, tmp_path):
+        insert(THREE_TRACKS)
+        music = tmp_path / 'Music'
+        music.mkdir()
+        monkeypatch.setattr(pr, 'STAGING_ROOT', str(tmp_path / 'cache'))
+        argv = ['--dest', str(music), '--offset', '0', '--artist', '.38 Special', '--album', '...Live']
+        assert pr.main(argv) == 0
+        album = music / '38 Special' / 'Live'
+        assert listing(album) == ['01 Track 1.flac', '02 Track 2.flac', '03 Track 3.flac']
+        assert pr.mutagen.flac.FLAC(album / '01 Track 1.flac')['ALBUM'] == ['...Live']
+        pcm, _ = pr.soundfile.read(album / '02 Track 2.flac', dtype='int16', always_2d=True)
+        assert pcm.tobytes() == FakeDrive(400).read_cd(100, 150)
