@@ -880,3 +880,39 @@ class TestCover:
     def test_a_smaller_cover_when_the_large_one_is_missing(self, monkeypatch):
         monkeypatch.setattr(pr, 'http_get', answers(http_error(404), b'img'))
         assert pr.fetch_cover('r') == b'img'
+
+
+@pytest.fixture
+def insert(monkeypatch, config_file):
+    """Puts a disc in the (fake) drive; returns the drive. Both databases know nothing
+    unless a test says otherwise; nothing here may reach the network."""
+
+    def insert(toc, drive=None):
+        drive = drive or FakeDrive(toc.leadout)
+        for name in ('wait_ready', 'set_max_speed', 'eject', 'close'):
+            setattr(drive, name, lambda: None)
+        drive.read_toc = lambda: toc
+        monkeypatch.setattr(pr, 'open_drive', lambda path: drive)
+        return drive
+
+    def no_network(url, accept=None):
+        raise AssertionError(f'asked for {url}')
+
+    monkeypatch.setattr(pr, 'http_get', no_network)
+    monkeypatch.setattr(pr, 'find_drives', lambda: [('/dev/bsg/fake', 'Fake Drive')])
+    monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc: [])
+    monkeypatch.setattr(pr, 'find_releases', lambda *args, **kwargs: [])
+    return insert
+
+
+class TestAccurateRipAnswer:
+    @pytest.mark.parametrize(
+        'data', [b'<html><body>Please log in to the hotel network</body></html>', b'\x09' + bytes(30)]
+    )
+    def test_an_answer_that_is_no_dbar_file_does_not_stop_the_ripper(self, monkeypatch, insert, capsys, data):
+        with pytest.raises(ValueError, match='not a complete'):
+            pr.parse_accuraterip(data)
+        insert(THREE_TRACKS)
+        monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc: pr.parse_accuraterip(data))
+        assert pr.main(['--info', '--offset', '0']) == 0
+        assert 'AccurateRip lookup failed' in capsys.readouterr().out

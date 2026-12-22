@@ -348,11 +348,16 @@ def accuraterip_checksums(pcm, first, last):
 
 
 def parse_accuraterip(data):
-    """dBAR file -> list of pressings, each a list of (confidence, crc) per track."""
+    """dBAR file -> list of pressings, each a list of (confidence, crc) per track.
+
+    ValueError when a pressing runs past the end: cut short, or not a dBAR file.
+    """
     pressings, off = [], 0
     while off + 13 <= len(data):
         count = data[off]
         off += 13
+        if off + 9 * count > len(data):
+            raise ValueError('the answer is not a complete AccurateRip file')
         tracks = []
         for _ in range(count):
             conf, crc, _crc450 = struct.unpack_from('<BII', data, off)
@@ -1350,7 +1355,7 @@ def main(argv=None):
     # ---- lookups
     try:
         pressings = fetch_accuraterip(toc)
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, ValueError) as e:
         log(f'AccurateRip lookup failed ({e}); tracks will be verified by reading twice.')
         pressings = []
     log(
