@@ -1616,3 +1616,43 @@ test('a scan that first had to ask for access is the one the user asked for, and
     assert.equal(await page.evaluate(() => window.platter.lib.tracks.size), 2);
   });
 });
+
+test('reloading while the app is still starting keeps the place in the queue', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Pigs on the Wing 1' }).click();
+    await waitForState(page, 'playing');
+    await page.waitForTimeout(600); // let the queue reach the database, at its first song
+    await bar(page).getByRole('button', { name: 'Next' }).click();
+    await waitForTitle(page, 'Dogs');
+    await waitForState(page, 'playing');
+    await bar(page).getByRole('button', { name: 'Pause' }).click();
+    await waitForState(page, 'paused');
+    // Only the position says it is the second song: the saved queue still says the first.
+    await page.waitForTimeout(600);
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('platter');
+      open.onsuccess = () => {
+        const tx = open.result.transaction('kv', 'readwrite');
+        const kv = tx.objectStore('kv');
+        kv.get('queue').onsuccess = (event) => kv.put({ ...event.target.result, index: 0 }, 'queue');
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    }));
+
+    // The next start hangs on the database, and is reloaded.
+    await page.addInitScript(() => {
+      if (sessionStorage.hung) return;
+      sessionStorage.hung = 'yes';
+      indexedDB.open = () => ({});
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.platter?.player);
+    await page.reload();
+    await page.waitForSelector('body:not(.booting)');
+    const { title, index, state } = await playerState(page);
+    assert.deepEqual({ title, index, state }, { title: 'Dogs', index: 1, state: 'paused' });
+  });
+});

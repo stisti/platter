@@ -776,7 +776,12 @@ function saveQueueSoon() {
   }, 400);
 }
 
+// Until the saved session is back, the player is empty: saving that would lose
+// the place in the queue when the window closes (or is reloaded) while starting.
+let sessionRestored = false;
+
 function savePosition() {
+  if (!sessionRestored) return;
   try {
     const { queue } = app.player;
     localStorage.setItem(POSITION_KEY, JSON.stringify({ index: queue.index, id: queue.current()?.id ?? null, position: app.player.currentTime }));
@@ -921,6 +926,7 @@ async function start() {
   refreshPlaylistLinks();
   bootStep = 'the saved play queue (IndexedDB)';
   await restoreSession();
+  sessionRestored = true;
 
   bootStep = 'the music drive';
   await app.source.init();
