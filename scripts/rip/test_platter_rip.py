@@ -668,3 +668,26 @@ class TestBackup:
         with pytest.raises(SystemExit):
             pr.main(['--backup', 'true', '--no-backup'])
         assert 'not allowed with' in capsys.readouterr().err
+
+
+@pytest.fixture
+def config_file(tmp_path, monkeypatch):
+    path = tmp_path / 'platter-rip.json'
+    monkeypatch.setattr(pr, 'CONFIG_PATH', str(path))
+    return path
+
+
+class TestConfig:
+    def test_no_file_is_an_empty_config(self, config_file):
+        assert pr.load_config() == {}
+
+    def test_saved_settings_are_loaded(self, config_file):
+        pr.save_config({'backup_command': 'x', 'offsets': {'drive': 6}})
+        assert pr.load_config() == {'backup_command': 'x', 'offsets': {'drive': 6}}
+
+    @pytest.mark.parametrize('text', ['{"backup_command": "x",}', '', '[]'])
+    def test_a_file_that_does_not_parse_stops_the_ripper_and_is_kept(self, config_file, text):
+        config_file.write_text(text)
+        with pytest.raises(SystemExit, match='Cannot read'):
+            pr.main(['--info'])
+        assert config_file.read_text() == text

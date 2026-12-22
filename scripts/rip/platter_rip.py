@@ -1155,11 +1155,21 @@ def run_backup(argv, log):
 
 
 def load_config():
+    """The config file's settings; {} when there is no file.
+
+    A file that cannot be read stops the ripper: going on without its settings
+    would skip the backup, and save_config() would then write over them.
+    """
     try:
         with open(CONFIG_PATH) as f:
-            return json.load(f)
-    except (OSError, ValueError):
+            config = json.load(f)
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        raise SystemExit(f'Cannot read {CONFIG_PATH}: {e}. Fix it (or move it away) and try again.')
+    if not isinstance(config, dict):
+        raise SystemExit(f'Cannot read {CONFIG_PATH}: it should be a JSON object, {{"name": value, ...}}.')
+    return config
 
 
 def save_config(config):
