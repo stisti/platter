@@ -970,8 +970,11 @@ def cmd_apply(args, log):
             for f in files:
                 try:
                     added = rewrite(f.path, f.kind, tags, workdir)
-                except WriteError as e:
-                    log(f'  ! {e}')
+                except (WriteError, ValueError, struct.error, mutagen.MutagenError, OSError) as e:
+                    if not os.path.isdir(args.dest):
+                        raise SystemExit(f'{args.dest} is gone; was the drive unplugged? Run apply again to go on.')
+                    # One damaged or unwritable file; the original is as it was.
+                    log(f'  ! {e}' if f.path in str(e) else f'  ! {f.path}: {e}')
                     totals['failed'] += 1
                     continue
                 totals['files' if added else 'unchanged'] += 1

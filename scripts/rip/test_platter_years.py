@@ -565,6 +565,47 @@ class TestApply:
         assert 'ORIGINALDATE' not in mutagen.flac.FLAC(other)
         assert any('still say "check"' in line for line in out)
 
+    @pytest.fixture
+    def two_songs(self, tmp_path, monkeypatch):
+        """An album of two M4As and the arguments to write its date; returns (args, the files)."""
+        music = tmp_path / 'Music'
+        music.mkdir()
+        songs = [music / '1.m4a', music / '2.m4a']
+        for path in songs:
+            make_m4a(path)
+        plan = tmp_path / 'plan.tsv'
+        row = {'apply': 'yes', 'original_date': '1984', 'album_artist': 'Bruce Springsteen'}
+        py.write_plan(plan, [{**row, 'album': 'Born in the U.S.A.'}])
+        monkeypatch.setattr(py, 'CACHE_ROOT', str(tmp_path / 'cache'))
+        return argparse.Namespace(plan=plan, dest=music, dry_run=False, limit=None), songs
+
+    def test_a_damaged_file_is_reported_and_the_others_are_written(self, two_songs):
+        args, (damaged, good) = two_songs
+        damaged.write_bytes(damaged.read_bytes()[:-100])  # cut short: the tags still read
+        before = damaged.read_bytes()
+        out = []
+        with pytest.raises(SystemExit) as stopped:
+            py.cmd_apply(args, out.append)
+        assert stopped.value.code == 1
+        assert py.read_file(good).original_date == '1984'
+        assert damaged.read_bytes() == before
+        assert any(str(damaged) in line and 'cut short' in line for line in out)
+        assert any('1 file(s) tagged, 1 failed' in line for line in out)
+
+    def test_a_vanished_drive_stops_it(self, two_songs, monkeypatch):
+        args, _ = two_songs
+        tried = []
+
+        def unplugged(path, *rest):
+            tried.append(path)
+            args.dest.rename(args.dest.with_name('unplugged'))
+            raise OSError(5, 'Input/output error')
+
+        monkeypatch.setattr(py, 'rewrite', unplugged)
+        with pytest.raises(SystemExit, match='unplugged'):
+            py.cmd_apply(args, lambda msg: None)
+        assert len(tried) == 1
+
 
 class TestLookupAgain:
     """Lookup says to run it again after errors: that must not cost the user's edits."""
