@@ -7,7 +7,8 @@
 // keep the position; they never clear the queue.
 //
 // When the equalizer is on, both elements play through it (equalizer.js);
-// every start of playback wakes it first.
+// every start of playback wakes it first, except the swap to the next track
+// when a song ends: the sound path is already running then.
 
 import { PlayQueue } from './queue.js';
 import { Equalizer } from './equalizer.js';
