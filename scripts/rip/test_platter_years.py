@@ -174,9 +174,15 @@ class TestDiscDecision:
         )
         assert (m.method, m.decision, m.date, m.group_id) == ('discid', 'yes', '1986-11-10', 'g1')
 
-    def test_near_match_with_the_same_title_is_a_yes(self):
+    def test_near_match_with_the_same_title_and_artist_is_a_yes(self):
         m = py.from_disc_lookup(album(), {'releases': [release('g1', 'Live/1975–85', '1986')]}, exact=False)
         assert (m.method, m.decision) == ('toc', 'yes')
+
+    def test_near_match_with_the_same_title_by_another_artist_is_checked(self):
+        res = {'releases': [release('g1', 'Greatest Hits', '1975', artist='ABBA')]}
+        m = py.from_disc_lookup(album('Greatest Hits', 'Queen'), res, exact=False)
+        assert (m.method, m.decision) == ('toc', 'check')
+        assert 'ABBA' in m.note, 'says whose album it is'
 
     def test_near_match_with_another_title_by_the_same_artist_is_checked(self):
         m = py.from_disc_lookup(album(), {'releases': [release('g2', 'Tunnel of Love', '1987')]}, exact=False)

@@ -425,7 +425,8 @@ def from_disc_lookup(album, response, exact):
 
     An exact disc ID is trusted. A near match by table of contents is not: CDs
     with similar track lengths are common, so it needs the title or the artist
-    to agree before it counts (otherwise None, and the album is searched by name).
+    to agree before it counts (otherwise None, and the album is searched by name),
+    and both before it is a "yes".
     """
     groups, credits = {}, collections.defaultdict(set)
     for r in response.get('releases', []):
@@ -454,8 +455,13 @@ def from_disc_lookup(album, response, exact):
         (g,) = groups.values()
         if not exact and not (named(g) or by_artist(g)):
             return None
-        ok = exact or named(g)
-        note = '' if named(g) else f'MusicBrainz calls it {describe_group(g)}'
+        ok = exact or (named(g) and by_artist(g))
+        if not named(g):
+            note = f'MusicBrainz calls it {describe_group(g)}'
+        elif not ok:
+            note = f'MusicBrainz: {describe_group(g)} by {" / ".join(sorted(credits[g["id"]]))}'
+        else:
+            note = ''
         return Match(method, 'yes' if ok else 'check', g.get('first-release-date', ''), g['id'], note)
     best = [g for g in groups.values() if named(g) and (exact or by_artist(g))]
     if len(best) == 1:
@@ -607,7 +613,8 @@ PLAN_HEADER = """\
 # apply          yes = write; no = leave alone; check = look first, then change to yes or no.
 #                same = found, and the year is the one the files already show: left alone
 #                (change to yes to write it anyway).
-#                Exact disc ID matches are "yes". Name searches and near matches are "check".
+#                Exact disc ID matches are "yes", and so are near matches with the same title
+#                and artist. Name searches and other near matches are "check".
 # original_date  what goes into ORIGINALDATE. You may type your own (YYYY or YYYY-MM-DD).
 # current_year   the year the files show now (DATE / YEAR tag), for comparison.
 # method         discid = exact CD match; toc = near-identical CD; search = by name; none = not found;
