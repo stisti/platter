@@ -24,7 +24,7 @@ import { watchForUpdates } from './update.js';
 
 const PREFS_KEY = 'platter.prefs';
 const POSITION_KEY = 'platter.position';
-const NO_SCAN = Object.freeze({ active: false, progress: null, controller: null, root: null, finished: null });
+const NO_SCAN = Object.freeze({ active: false, progress: null, controller: null, root: null, quiet: false, replaced: false, finished: null });
 const LENSES = ['artists', 'albums', 'genres', 'songs'];
 
 const ROUTES = {
@@ -72,8 +72,9 @@ const app = {
   player: null,
   prefs: loadPrefs(),
   /**
-   * The running scan: its progress, what stops it, the folder it reads, and a
-   * promise for when it has ended.
+   * The running scan: its progress, what stops it, the folder it reads,
+   * whether it is an automatic one, whether another scan is taking its place,
+   * and a promise for when it has ended.
    */
   scan: NO_SCAN,
   /** SQL over the library, for the Query page (librarysql.js); refills itself when its sources change. */
@@ -345,23 +346,27 @@ const app = {
   /**
    * Brings the library up to date with the drive (sync.js has the rules).
    * One scan runs at a time. One that is running is left to finish, unless it
-   * reads a folder that is no longer the music folder: then it is stopped, and
-   * this one takes its place.
+   * is not the scan asked for: it reads a folder that is no longer the music
+   * folder, or it is an automatic one (which refuses large removals) and the
+   * user asks for a scan. Then it is stopped, and this one takes its place.
    * @param {{quiet?: boolean}} [options] quiet: no messages unless something changed
    */
   async rescan({ quiet = false } = {}) {
-    if (this.scan.active && this.scan.root === this.source.root) return;
     if (this.source.state === 'needs-permission') await this.source.requestAccess();
+    // Looked at only now: being granted access starts an automatic scan.
     while (this.scan.active) {
-      if (this.scan.root === this.source.root) return;
-      this.scan.controller.abort();
-      await this.scan.finished;
+      const { root, controller, finished } = this.scan;
+      const asked = !this.scan.quiet && !controller.signal.aborted;
+      if (root === this.source.root && (quiet || asked)) return;
+      this.scan.replaced = true;
+      controller.abort();
+      await finished;
     }
     if (this.source.state !== 'connected') {
       if (!quiet) toast('Connect the music drive first, then scan.');
       return;
     }
-    this.scan = { active: true, progress: { phase: 'walk', found: 0 }, controller: new AbortController(), root: this.source.root };
+    this.scan = { active: true, progress: { phase: 'walk', found: 0 }, controller: new AbortController(), root: this.source.root, quiet, replaced: false };
     this.scan.finished = this._runScan(this.scan, { quiet });
     await this.scan.finished;
   },
@@ -386,8 +391,8 @@ const app = {
           refreshScanStatus();
         },
       });
-      // A scan of a folder that is no longer the music folder is nobody's news.
-      if (this.source.root === root) reportSync(outcome, { quiet });
+      // What became of a scan that another one replaced is nobody's news.
+      if (!scan.replaced && this.source.root === root) reportSync(outcome, { quiet });
     } finally {
       this.scan = NO_SCAN;
       refreshChrome();

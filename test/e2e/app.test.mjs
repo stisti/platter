@@ -1567,3 +1567,52 @@ test('choosing another folder during a scan stops that scan and scans the new fo
     await waitForState(page, 'playing');
   });
 });
+
+test('choosing another folder while the drive is away replaces the library, however different', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await writeDrive(page, otherSongs(), OTHER_DRIVE);
+    await unplugDrive(page);
+    await page.evaluate(() => window.platter.source.check());
+    await page.waitForFunction(() => window.platter.source.state === 'disconnected');
+    // Coming back to "connected" starts an automatic scan, which would refuse to remove this much.
+    await slowDrive(page, 100);
+    await chooseOtherDrive(page);
+    assert.deepEqual(await page.evaluate(() => [...window.platter.lib.tracks.keys()].sort()), Object.keys(otherSongs()).sort());
+    assert.ok(!(await page.locator('.toast').allInnerTexts()).some((t) => /Most of your library|Scan stopped/.test(t)));
+  });
+});
+
+test('a scan that first had to ask for access is the one the user asked for, and can be stopped', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.addInitScript(() => {
+      let granted = false;
+      FileSystemDirectoryHandle.prototype.queryPermission = async () => (granted ? 'granted' : 'prompt');
+      FileSystemDirectoryHandle.prototype.requestPermission = async () => {
+        granted = true;
+        return 'granted';
+      };
+    });
+    const scanForNewMusic = async () => {
+      await page.waitForFunction(() => window.platter.source.state === 'needs-permission');
+      await page.locator('#side-footer').getByRole('button', { name: 'Library options' }).click();
+      await page.locator('.menu-item', { hasText: 'Scan for new music' }).click();
+    };
+
+    await reloadApp(app);
+    await slowDrive(page, 1000);
+    await scanForNewMusic();
+    await page.waitForFunction(() => window.platter.scan.progress?.phase === 'read' && !window.platter.scan.quiet);
+    await page.getByRole('button', { name: 'Stop scanning' }).click();
+    await expectToast(page, /Scan stopped\./);
+    await page.waitForFunction(() => !window.platter.scan.active);
+
+    // Most of the music is gone: an automatic scan would leave it, this one takes the user's word.
+    for (const folder of ['Pink Floyd', 'Miles Davis', 'Björk', 'Compilations', 'The Wall Band', 'Broken']) await removeFromDrive(page, folder);
+    await reloadApp(app);
+    await scanForNewMusic();
+    await expectToast(page, /Library updated: 13 removed\./);
+    assert.equal(await page.evaluate(() => window.platter.lib.tracks.size), 2);
+  });
+});
