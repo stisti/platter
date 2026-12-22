@@ -1718,3 +1718,52 @@ test('queue: Enter on a row plays it, on its Remove button removes it', { skip }
     await waitForTitle(page, 'Pigs (Three Different Ones)');
   });
 });
+
+test('keyboard shortcuts work after clicking a slider or the equalizer switch, but not while typing', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Pigs on the Wing 1' }).click();
+    await waitForState(page, 'playing');
+    const muted = () => page.evaluate(() => window.platter.player.muted);
+    const focused = () => page.evaluate(() => document.activeElement.type);
+
+    await page.locator('.pb-seek-range').click();
+    assert.equal(await focused(), 'range');
+    await page.keyboard.press('Space');
+    await waitForState(page, 'paused');
+    // The slider keeps its arrow keys (one step, not 10 seconds); Ctrl+arrow is the player's.
+    await page.evaluate(() => window.platter.player.seek(0.75));
+    await page.keyboard.press('ArrowRight');
+    const { time } = await playerState(page);
+    assert.ok(time > 0.7 && time < 0.8, `one step from 0.75 s, got ${time}`);
+    await page.keyboard.press('Control+ArrowRight');
+    await waitForTitle(page, 'Dogs');
+    await waitForState(page, 'playing');
+
+    await page.locator('.pb-volume').click();
+    await page.keyboard.press('m');
+    assert.equal(await muted(), true);
+    await page.keyboard.press('k');
+    await waitForState(page, 'paused');
+
+    // The switch: Space plays and leaves it alone, Enter flips it.
+    await bar(page).locator('.pb-eq').click();
+    const onOff = page.locator('#eq-panel').getByRole('switch', { name: 'Equalizer on' });
+    await onOff.click();
+    assert.equal(await focused(), 'checkbox');
+    await page.keyboard.press('Space');
+    await waitForState(page, 'playing');
+    assert.equal(await onOff.isChecked(), true);
+    await page.keyboard.press('Enter');
+    assert.equal(await onOff.isChecked(), false);
+    await page.keyboard.press('k');
+    await waitForState(page, 'paused');
+
+    // Text is still text.
+    await page.locator('#search-input').click();
+    await page.keyboard.type('mk m');
+    assert.equal(await page.locator('#search-input').inputValue(), 'mk m');
+    assert.deepEqual([await muted(), (await playerState(page)).state], [true, 'paused']);
+  });
+});

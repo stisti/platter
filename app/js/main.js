@@ -812,10 +812,19 @@ async function restoreSession() {
   app.player.restore({ queue, position });
 }
 
+/** Inputs that take no text: they keep focus after a click, but the player's keys still work. */
+const NOT_TYPED_IN = '[type=range], [type=checkbox], [type=radio], [type=button]';
+
+/** Whether keys pressed in `target` belong to it: text being typed, or a list being chosen from. */
+function takesKeys(target) {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.matches(`input:not(${NOT_TYPED_IN}), textarea, select`) || target.isContentEditable;
+}
+
 function wireKeyboard() {
   document.addEventListener('keydown', (event) => {
     const target = event.target;
-    const typing = target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
+    const typing = takesKeys(target);
     if (document.querySelector('dialog[open]')) return;
     if (event.key === '/' && !typing) {
       event.preventDefault();
@@ -828,6 +837,7 @@ function wireKeyboard() {
     }
     if (typing || event.altKey || event.metaKey) return;
     const inMenu = target instanceof HTMLElement && target.closest('.menu') !== null;
+    const onSlider = target instanceof HTMLElement && target.matches('[type=range]');
     const { player } = app;
     // Space is play/pause everywhere, as in any music player - even when a
     // button happens to have focus after a click (Enter still presses it).
@@ -840,6 +850,10 @@ function wireKeyboard() {
     } else if (event.key === 'ArrowLeft' && event.ctrlKey) {
       event.preventDefault();
       player.prev();
+    } else if (onSlider && event.key.startsWith('Arrow')) {
+      // the arrow keys move the slider
+    } else if (event.key === 'Enter' && target instanceof HTMLElement && target.matches('[type=checkbox]')) {
+      target.click(); // Space, which would do this, is play/pause
     } else if (event.key === 'ArrowRight' && !event.shiftKey) {
       event.preventDefault();
       player.seek(player.currentTime + 10);
@@ -850,11 +864,11 @@ function wireKeyboard() {
       player.muted = !player.muted;
     }
   });
-  // A focused button is pressed on Space *keyup*; stop that, since keydown already toggled playback.
+  // A focused button (or checkbox) is pressed on Space *keyup*; stop that, since keydown already toggled playback.
   document.addEventListener('keyup', (event) => {
     const target = event.target;
     if (event.key !== ' ' || !(target instanceof HTMLElement)) return;
-    if (target.matches('input, textarea, select') || target.closest('.menu, dialog')) return;
+    if (takesKeys(target) || target.closest('.menu, dialog')) return;
     event.preventDefault();
   });
 }

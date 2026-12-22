@@ -71,6 +71,9 @@ is never uploaded: the page only reads the folder you choose, inside Chrome.
 | `M` | Mute |
 | `/` | Search |
 
+These also work right after clicking a slider or switch; a slider then keeps
+the plain arrow keys for itself, and `Enter` flips a switch.
+
 ### Equalizer
 
 Ten bands, from 31 Hz (deep bass) to 16 kHz (the top of the treble), each
