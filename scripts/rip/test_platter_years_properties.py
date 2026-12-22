@@ -70,6 +70,10 @@ class TestTextProperties:
         """Folding twice changes nothing more: a folded name compares as itself."""
         assert py.fold(py.fold(s)) == py.fold(s)
 
+    @given(tag_text)
+    def test_only_a_blank_name_folds_to_nothing(self, s):
+        assert bool(py.fold(s)) == bool(s)
+
     @given(tag_text, tag_text)
     def test_artists_match_either_way_round(self, a, b):
         assert py.artists_match(a, b) == py.artists_match(b, a)

@@ -146,6 +146,11 @@ class TestGrouping:
         (album,) = albums.values()
         assert album.mcdis == ['D1', 'D2']
 
+    def test_albums_named_with_symbols_stay_apart(self):
+        albums = py.group_albums([info(f'{t}.m4a', t, 'Ed Sheeran', kind='m4a') for t in '÷×=+'])
+        assert sorted(a.title for a in albums.values()) == sorted('÷×=+')
+        assert not py.titles_match('÷', '×')
+
     def test_files_without_names_are_left_out(self):
         assert py.group_albums([info(album=None, album_artist=None)]) == {}
 

@@ -81,12 +81,16 @@ MP4_NAMES = {'ORIGINALDATE': 'ORIGINALDATE', 'MUSICBRAINZ_RELEASEGROUPID': 'Musi
 
 
 def fold(s):
-    """Case-, accent- and punctuation-insensitive form for comparing names."""
+    """Case-, accent- and punctuation-insensitive form for comparing names.
+
+    A name of nothing but symbols ("÷", "!!!") stays as it is, or all of those would be the same.
+    """
+    symbols = ' '.join((s or '').split())
     s = unicodedata.normalize('NFKD', s or '')
     s = ''.join(c for c in s if not unicodedata.combining(c)).casefold()
     s = re.sub(r"[.'’`´]", '', s)
     s = re.sub(r'\s*[&+]\s*', ' and ', s)  # "X&Y" = "X & Y", "Light + Shade" = "Light and Shade"
-    return ' '.join(re.findall(r'\w+', s))
+    return ' '.join(re.findall(r'\w+', s)) or symbols
 
 
 def strip_disc(album):
