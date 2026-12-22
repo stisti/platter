@@ -24,6 +24,7 @@ import { watchForUpdates } from './update.js';
 
 const PREFS_KEY = 'platter.prefs';
 const POSITION_KEY = 'platter.position';
+const NO_SCAN = Object.freeze({ active: false, progress: null, controller: null, root: null, finished: null });
 const LENSES = ['artists', 'albums', 'genres', 'songs'];
 
 const ROUTES = {
@@ -70,7 +71,11 @@ const app = {
   /** @type {Player} */
   player: null,
   prefs: loadPrefs(),
-  scan: { active: false, progress: null, controller: null },
+  /**
+   * The running scan: its progress, what stops it, the folder it reads, and a
+   * promise for when it has ended.
+   */
+  scan: NO_SCAN,
   /** SQL over the library, for the Query page (librarysql.js); refills itself when its sources change. */
   sql: new LibrarySql({ library, playlists, covers, kv: kvStore }),
   scroller: $('view'),
@@ -339,37 +344,52 @@ const app = {
 
   /**
    * Brings the library up to date with the drive (sync.js has the rules).
+   * One scan runs at a time. One that is running is left to finish, unless it
+   * reads a folder that is no longer the music folder: then it is stopped, and
+   * this one takes its place.
    * @param {{quiet?: boolean}} [options] quiet: no messages unless something changed
    */
   async rescan({ quiet = false } = {}) {
-    if (this.scan.active) return;
+    if (this.scan.active && this.scan.root === this.source.root) return;
     if (this.source.state === 'needs-permission') await this.source.requestAccess();
+    while (this.scan.active) {
+      if (this.scan.root === this.source.root) return;
+      this.scan.controller.abort();
+      await this.scan.finished;
+    }
     if (this.source.state !== 'connected') {
       if (!quiet) toast('Connect the music drive first, then scan.');
       return;
     }
-    const controller = new AbortController();
-    this.scan = { active: true, progress: { phase: 'walk', found: 0 }, controller };
+    this.scan = { active: true, progress: { phase: 'walk', found: 0 }, controller: new AbortController(), root: this.source.root };
+    this.scan.finished = this._runScan(this.scan, { quiet });
+    await this.scan.finished;
+  },
+
+  async _runScan(scan, { quiet }) {
+    const { root } = scan;
     refreshChrome();
     if (this.lib.tracks.size === 0) render();
 
     try {
       // The libraries it hands back arrive as `change` events (see showLibrary).
       const outcome = await this.library.sync({
-        root: this.source.root,
+        root,
         readTrack,
         buildCovers: (options) => this.covers.build({ ...options, getFile: (path) => this.source.getFile(path) }),
-        isAlive: async () => (await this.source.check()) === 'connected',
+        // Another folder chosen meanwhile answers for itself, not for this one.
+        isAlive: async () => (await this.source.check()) === 'connected' && this.source.root === root,
         quiet,
-        signal: controller.signal,
+        signal: scan.controller.signal,
         onProgress: (progress) => {
-          this.scan.progress = progress;
+          scan.progress = progress;
           refreshScanStatus();
         },
       });
-      reportSync(outcome, { quiet });
+      // A scan of a folder that is no longer the music folder is nobody's news.
+      if (this.source.root === root) reportSync(outcome, { quiet });
     } finally {
-      this.scan = { active: false, progress: null, controller: null };
+      this.scan = NO_SCAN;
       refreshChrome();
       if (!this.lib.tracks.size) render();
     }

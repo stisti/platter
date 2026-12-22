@@ -1524,3 +1524,46 @@ test('playlists and saved queries: a change that cannot be saved says so and lea
     assert.equal(await page.evaluate(() => window.platter.prefs.querySetupDraft), '-- mine', 'the text is kept as a draft');
   });
 });
+
+/** Makes each music file take a while to open, so that a scan can be caught half-way. */
+const slowDrive = (page, ms) =>
+  page.evaluate((ms) => {
+    const { getFile } = FileSystemFileHandle.prototype;
+    FileSystemFileHandle.prototype.getFile = async function () {
+      await new Promise((resolve) => setTimeout(resolve, window.driveDelay));
+      return getFile.call(this);
+    };
+    window.driveDelay = ms;
+  }, ms);
+
+const OTHER_DRIVE = 'Other Drive';
+const otherSongs = () => Object.fromEntries(['One', 'Two', 'Three'].map((title, i) => [
+  `Other Band/Elsewhere/0${i + 1}.flac`,
+  buildFlac({ tags: { TITLE: title, ARTIST: 'Other Band', ALBUM: 'Elsewhere', TRACKNUMBER: String(i + 1) }, playable: true }),
+]));
+
+/** Library options → Choose another folder…, with the picker giving the other drive. */
+async function chooseOtherDrive(page) {
+  await stubFolderPicker(page, OTHER_DRIVE);
+  await page.evaluate(() => window.platter.chooseFolder());
+  await page.waitForFunction(() => !window.platter.scan.active);
+}
+
+test('choosing another folder during a scan stops that scan and scans the new folder', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await writeDrive(page, otherSongs(), OTHER_DRIVE);
+    await slowDrive(page, 400);
+    await page.evaluate(() => void window.platter.rescan());
+    await page.waitForFunction(() => window.platter.scan.progress?.phase === 'read');
+    await page.evaluate(() => (window.driveDelay = 20));
+    await chooseOtherDrive(page);
+
+    await expectToast(page, /Library updated: 3 songs added, 15 removed/);
+    assert.deepEqual(await page.evaluate(() => [...window.platter.lib.tracks.keys()].sort()), Object.keys(otherSongs()).sort());
+    assert.ok(!(await page.locator('.toast').allInnerTexts()).some((t) => /Scan stopped|disconnected/.test(t)), 'nothing about the scan that was replaced');
+    await page.locator('.card', { hasText: 'Elsewhere' }).hover();
+    await page.locator('.card', { hasText: 'Elsewhere' }).locator('.card-play').click();
+    await waitForState(page, 'playing');
+  });
+});
