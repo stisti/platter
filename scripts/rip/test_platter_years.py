@@ -146,6 +146,11 @@ class TestGrouping:
         (album,) = albums.values()
         assert album.mcdis == ['D1', 'D2']
 
+    def test_albums_named_with_symbols_stay_apart(self):
+        albums = py.group_albums([info(f'{t}.m4a', t, 'Ed Sheeran', kind='m4a') for t in '÷×=+'])
+        assert sorted(a.title for a in albums.values()) == sorted('÷×=+')
+        assert not py.titles_match('÷', '×')
+
     def test_files_without_names_are_left_out(self):
         assert py.group_albums([info(album=None, album_artist=None)]) == {}
 
@@ -174,9 +179,15 @@ class TestDiscDecision:
         )
         assert (m.method, m.decision, m.date, m.group_id) == ('discid', 'yes', '1986-11-10', 'g1')
 
-    def test_near_match_with_the_same_title_is_a_yes(self):
+    def test_near_match_with_the_same_title_and_artist_is_a_yes(self):
         m = py.from_disc_lookup(album(), {'releases': [release('g1', 'Live/1975–85', '1986')]}, exact=False)
         assert (m.method, m.decision) == ('toc', 'yes')
+
+    def test_near_match_with_the_same_title_by_another_artist_is_checked(self):
+        res = {'releases': [release('g1', 'Greatest Hits', '1975', artist='ABBA')]}
+        m = py.from_disc_lookup(album('Greatest Hits', 'Queen'), res, exact=False)
+        assert (m.method, m.decision) == ('toc', 'check')
+        assert 'ABBA' in m.note, 'says whose album it is'
 
     def test_near_match_with_another_title_by_the_same_artist_is_checked(self):
         m = py.from_disc_lookup(album(), {'releases': [release('g2', 'Tunnel of Love', '1987')]}, exact=False)
@@ -553,3 +564,91 @@ class TestApply:
         assert 'MUSICBRAINZ_RELEASEGROUPID' not in mutagen.flac.FLAC(live)
         assert 'ORIGINALDATE' not in mutagen.flac.FLAC(other)
         assert any('still say "check"' in line for line in out)
+
+    @pytest.fixture
+    def two_songs(self, tmp_path, monkeypatch):
+        """An album of two M4As and the arguments to write its date; returns (args, the files)."""
+        music = tmp_path / 'Music'
+        music.mkdir()
+        songs = [music / '1.m4a', music / '2.m4a']
+        for path in songs:
+            make_m4a(path)
+        plan = tmp_path / 'plan.tsv'
+        row = {'apply': 'yes', 'original_date': '1984', 'album_artist': 'Bruce Springsteen'}
+        py.write_plan(plan, [{**row, 'album': 'Born in the U.S.A.'}])
+        monkeypatch.setattr(py, 'CACHE_ROOT', str(tmp_path / 'cache'))
+        return argparse.Namespace(plan=plan, dest=music, dry_run=False, limit=None), songs
+
+    def test_a_damaged_file_is_reported_and_the_others_are_written(self, two_songs):
+        args, (damaged, good) = two_songs
+        damaged.write_bytes(damaged.read_bytes()[:-100])  # cut short: the tags still read
+        before = damaged.read_bytes()
+        out = []
+        with pytest.raises(SystemExit) as stopped:
+            py.cmd_apply(args, out.append)
+        assert stopped.value.code == 1
+        assert py.read_file(good).original_date == '1984'
+        assert damaged.read_bytes() == before
+        assert any(str(damaged) in line and 'cut short' in line for line in out)
+        assert any('1 file(s) tagged, 1 failed' in line for line in out)
+
+    def test_a_vanished_drive_stops_it(self, two_songs, monkeypatch):
+        args, _ = two_songs
+        tried = []
+
+        def unplugged(path, *rest):
+            tried.append(path)
+            args.dest.rename(args.dest.with_name('unplugged'))
+            raise OSError(5, 'Input/output error')
+
+        monkeypatch.setattr(py, 'rewrite', unplugged)
+        with pytest.raises(SystemExit, match='unplugged'):
+            py.cmd_apply(args, lambda msg: None)
+        assert len(tried) == 1
+
+
+class TestLookupAgain:
+    """Lookup says to run it again after errors: that must not cost the user's edits."""
+
+    @pytest.fixture
+    def look(self, tmp_path, monkeypatch):
+        """Runs lookup on albums A, B and C, MusicBrainz finding `found` (title -> Match)."""
+        plan = tmp_path / 'plan.tsv'
+        monkeypatch.setattr(py, 'scan', lambda *args: [info(f'{t}.flac', t) for t in 'ABC'])
+
+        def look(**found):
+            monkeypatch.setattr(py, 'lookup', lambda album, *args: found[album.title])
+            args = argparse.Namespace(plan=str(plan), dest=str(tmp_path), refresh=False)
+            py.cmd_lookup(args, lambda msg: None)
+            return self.rows(plan)
+
+        look.plan = plan
+        return look
+
+    @staticmethod
+    def rows(plan):
+        return {r['album']: (r['apply'], r['original_date'], r['release_group']) for r in py.read_plan(plan)}
+
+    @staticmethod
+    def edit(plan, **changes):
+        rows = py.read_plan(plan)
+        for r in rows:
+            r.update(changes.get(r['album'], {}))
+        py.write_plan(plan, rows)
+
+    def test_edited_rows_are_kept_and_the_others_are_new(self, look):
+        check = py.Match('search', 'check', '1984', 'g')
+        look(A=check, B=check, C=py.Match('error', 'no'))
+        self.edit(look.plan, A={'apply': 'Yes', 'original_date': '1983', 'release_group': ''})
+        newer = py.Match('discid', 'yes', '1990', 'h')
+        expected = {'A': ('yes', '1983', ''), 'B': ('yes', '1990', 'h'), 'C': ('yes', '1990', 'h')}
+        assert look(A=check, B=newer, C=newer) == expected
+        assert look(A=check, B=newer, C=newer) == expected, 'and kept the time after that'
+
+    def test_a_plan_from_before_the_untouched_copy_is_kept_but_for_its_errors(self, look):
+        check = py.Match('search', 'check', '1984', 'g')
+        look(A=check, B=check, C=py.Match('error', 'no'))
+        self.edit(look.plan, A={'apply': 'no'})
+        os.remove(py.untouched_plan(look.plan))
+        found = look(A=check, B=check, C=py.Match('discid', 'yes', '1990', 'h'))
+        assert found == {'A': ('no', '1984', 'g'), 'B': ('check', '1984', 'g'), 'C': ('yes', '1990', 'h')}

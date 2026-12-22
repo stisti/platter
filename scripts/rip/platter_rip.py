@@ -32,10 +32,13 @@ next to this file:  uv run --project scripts/rip scripts/rip/platter_rip.py
 
 import argparse
 import base64
+import collections
+import contextlib
 import ctypes
 import fcntl
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -195,7 +198,10 @@ class Drive:
     def read_cd(self, lba, count):
         """`count` raw CD-DA sectors from `lba`, as bytes."""
         cdb = [0xBE, 0x04, *lba.to_bytes(4, 'big'), *count.to_bytes(3, 'big'), 0x10, 0, 0]
-        return self.command(cdb, count * SECTOR)
+        data = self.command(cdb, count * SECTOR)
+        if len(data) != count * SECTOR:  # would move all that follows
+            raise ScsiError(f'READ CD of {count} sector(s) at {lba} ({len(data)} bytes came back)')
+        return data
 
     def eject(self):
         try:
@@ -303,13 +309,18 @@ class Toc:
 
 
 def parse_toc(data):
-    """READ TOC format 0 (LBA addresses) -> Toc."""
+    """READ TOC format 0 (LBA addresses) -> Toc.
+
+    The lead-out (0xAA) is the last entry; some USB adapters pad the answer after it.
+    """
     entries = []
     for off in range(4, len(data) - 7, 8):
         control = data[off + 1] & 0x0F
         number = data[off + 2]
         lba = struct.unpack('>i', data[off + 4 : off + 8])[0]
         entries.append((number, control, lba))
+        if number == 0xAA:
+            break
     leadout = next(lba for n, _, lba in entries if n == 0xAA)
     tracks = [(n, lba) for n, c, lba in entries if n != 0xAA and not c & 0x04]
     data_tracks = [(n, lba) for n, c, lba in entries if n != 0xAA and c & 0x04]
@@ -344,11 +355,16 @@ def accuraterip_checksums(pcm, first, last):
 
 
 def parse_accuraterip(data):
-    """dBAR file -> list of pressings, each a list of (confidence, crc) per track."""
+    """dBAR file -> list of pressings, each a list of (confidence, crc) per track.
+
+    ValueError when a pressing runs past the end: cut short, or not a dBAR file.
+    """
     pressings, off = [], 0
     while off + 13 <= len(data):
         count = data[off]
         off += 13
+        if off + 9 * count > len(data):
+            raise ValueError('the answer is not a complete AccurateRip file')
         tracks = []
         for _ in range(count):
             conf, crc, _crc450 = struct.unpack_from('<BII', data, off)
@@ -425,6 +441,8 @@ class Reader:
         self.offset = offset  # samples, AccurateRip convention
         self.disc_end = toc.leadout  # can't read past the audio lead-out
         self.unreadable = 0
+        self.failed = frozenset()  # sectors the last raw_sectors() could not read (zeros in their place)
+        self.first_failed = frozenset()  # the same for the track's first read
         self.patience = patience
         self.clock = clock
         self.deadline = None  # clock() value after which a track gives up
@@ -459,10 +477,12 @@ class Reader:
                     pass
             out += bytes(SECTOR)
             self.unreadable += 1
+            self.failed |= {s}
         return bytes(out)
 
     def raw_sectors(self, first, count, progress=None):
         """Raw sectors [first, first+count) with zeros outside the disc."""
+        self.failed = frozenset()
         out = bytearray()
         lead = max(0, -first)
         out += bytes(lead * SECTOR)
@@ -492,6 +512,7 @@ class Reader:
         start, end = self.toc.span(i)
         first, count, skip = self.track_window(start, end)
         raw = self.raw_sectors(first, count, progress)
+        self.first_failed = self.failed
         return raw, (first, count, skip)
 
     def track_pcm(self, i, raw, window):
@@ -504,6 +525,8 @@ class Reader:
         far = 0 if near > self.disc_end // 2 else self.disc_end - 2000
         far = max(0, min(far, self.disc_end - 1000))
         for lba in range(far, min(far + 1000, self.disc_end), CHUNK):
+            if self.out_of_time():
+                return  # nothing is read again after this
             try:
                 self.drive.read_cd(lba, min(CHUNK, self.disc_end - lba))
             except ScsiError:
@@ -514,24 +537,35 @@ class Reader:
 
         Re-reading goes in rounds: one cache flush, then every chunk not yet
         settled is read again in disc order. A chunk settles when a read
-        repeats one seen before. After REREAD_ROUNDS rounds, or when the
-        track's time is up, an unsettled chunk keeps its most frequent read
-        (the first read on a tie).
+        repeats one seen before, unless it lacks a sector that some other read
+        got: the zeros put in its place say nothing about the disc. After
+        REREAD_ROUNDS rounds, or when the track's time is up, an unsettled
+        chunk keeps the read that lacks the fewest sectors; among those the
+        most frequent, or else the first.
 
         Returns a Verified.
         """
         first, count, _skip = window
         chunk_bytes = CHUNK * SECTOR
         n_chunks = -(-count // CHUNK)
+        if not self.out_of_time():
+            # A short track may still be in the drive's cache, which would only repeat the first read.
+            self.flush_cache(first + count // 2)
         if self.out_of_time():
             log('    out of time for this track (damaged disc?); not reading it again')
             return Verified(raw, 0, n_chunks, True)
         a = bytearray(raw)
         b = self.raw_sectors(first, count, progress)
-        pending = {}  # byte offset of a chunk -> reads of it seen so far
+        b_failed = self.failed
+        # Byte offset of a chunk -> reads of it seen so far, each with the sectors it lacks.
+        pending = {}
         for c in range(0, count * SECTOR, chunk_bytes):
             if a[c : c + chunk_bytes] != b[c : c + chunk_bytes]:
-                pending[c] = [bytes(a[c : c + chunk_bytes]), bytes(b[c : c + chunk_bytes])]
+                sectors = range(first + c // SECTOR, first + c // SECTOR + CHUNK)
+                pending[c] = [
+                    (bytes(read[c : c + chunk_bytes]), failed.intersection(sectors))
+                    for read, failed in ((a, self.first_failed), (b, b_failed))
+                ]
         differing = len(pending)
         if differing:
             log(f'    {differing} of {n_chunks} chunk(s) differed between reads; re-reading them')
@@ -544,16 +578,16 @@ class Reader:
                     break
                 again = self.raw_sectors(first + c // SECTOR, min(CHUNK, count - c // SECTOR))
                 seen = pending[c]
-                if again in seen:
+                repeated = (again, self.failed) in seen
+                seen.append((again, self.failed))
+                if repeated and all(self.failed <= failed for _, failed in seen):
                     a[c : c + len(again)] = again
                     del pending[c]
-                else:
-                    seen.append(again)
             if pending:
                 log(f'    round {round_}: {len(pending)} chunk(s) not settled yet')
         gave_up = bool(pending) and self.out_of_time()
         for c, seen in pending.items():
-            best = max(seen, key=seen.count)  # max() keeps the first on a tie
+            best, _ = max(seen, key=lambda read: (-len(read[1]), seen.count(read)))  # the first on a tie
             a[c : c + len(best)] = best
         if differing:
             log(
@@ -582,8 +616,11 @@ _last_mb_request = 0.0
 
 def http_get(url, accept=None):
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, **({'Accept': accept} if accept else {})})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read()
+    except http.client.HTTPException as e:  # e.g. IncompleteRead: the connection was cut mid-answer
+        raise urllib.error.URLError(e) from e
 
 
 def musicbrainz(path, **params):
@@ -1007,7 +1044,7 @@ def fetch_cover(release_id):
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 return None
-        except urllib.error.URLError:
+        except OSError:  # URLError, but also a plain TimeoutError while waiting for the answer
             return None
     return None
 
@@ -1016,12 +1053,13 @@ def fetch_cover(release_id):
 # Files
 
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_UNTIDY_START = re.compile(r'^[\s.]+')  # a leading dot hides the file: Platter skips it
 _UNTIDY_END = re.compile(r'[\s.]+$')  # blanks of any kind (also U+00A0, U+3000) and dots
 
 
 def safe_name(name, limit=120):
     """A file/folder name that FAT/exFAT/NTFS and ChromeOS all accept."""
-    name = _UNSAFE.sub('_', name).lstrip()
+    name = _UNTIDY_START.sub('', _UNSAFE.sub('_', name))
     name = _UNTIDY_END.sub('', name) or '_'
     if len(name.encode()) > limit:
         name = _UNTIDY_END.sub('', name.encode()[:limit].decode(errors='ignore')) or '_'
@@ -1066,13 +1104,31 @@ def _digest(path):
     return h.digest()
 
 
+def _sync(path):
+    """Wait until a file or folder is on the drive itself, not only in memory."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+            with contextlib.suppress(OSError):  # only a hint: drop it from memory, so that checking it reads the drive
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+    except OSError:
+        if not os.path.isdir(path):  # some file systems cannot sync a folder
+            raise
+
+
 def install_album(staging, folder):
     """Copy a finished album from `staging` into `folder`, verified, then delete `staging`.
 
     A new album appears all at once: it is copied into a hidden folder next to
     it (Platter skips names starting with '.') that is renamed into place at
     the end. If the album folder already exists, the files are added to it,
-    each under a hidden name until its copy is verified. Never overwrites.
+    each under a hidden name until all are copied and verified. Never
+    overwrites, and a copy that fails leaves nothing behind.
+    The staging folder goes only once the album is on the drive itself: the
+    drive may be unplugged the moment this is done.
     """
     names = sorted(os.listdir(staging))
     exists = os.path.isdir(folder)
@@ -1087,18 +1143,38 @@ def install_album(staging, folder):
         target = os.path.join(parent, f'.{base}.platter-rip')
         shutil.rmtree(target, ignore_errors=True)  # left by an interrupted copy
         os.makedirs(target)
-    for name in names:
-        src = os.path.join(staging, name)
-        tmp = os.path.join(target, f'.{name}.part')
-        shutil.copyfile(src, tmp)
-        if _digest(tmp) != _digest(src):
-            os.remove(tmp)
-            raise SystemExit(
-                f'Copying {name} to {target} came out different; is the drive OK? The rip is kept in {staging}.'
-            )
-        os.replace(tmp, os.path.join(target, name))
+
+    def hidden(name):
+        return os.path.join(target, f'.{name}.part')
+
+    placed = []
+    try:
+        for name in names:
+            src, tmp = os.path.join(staging, name), hidden(name)
+            shutil.copyfile(src, tmp)
+            _sync(tmp)
+            if _digest(tmp) != _digest(src):
+                raise SystemExit(
+                    f'Copying {name} to {target} came out different; is the drive OK? The rip is kept in {staging}.'
+                )
+        for name in names:
+            os.replace(hidden(name), os.path.join(target, name))
+            placed.append(name)
+        _sync(target)
+        if not exists:
+            os.rename(target, folder)
+    except BaseException:  # also Ctrl-C
+        # Leave nothing of it (if the drive is still there): a part of the album would block the next try.
+        if exists:
+            for path in [hidden(name) for name in names] + [os.path.join(target, name) for name in placed]:
+                with contextlib.suppress(OSError):
+                    os.remove(path)
+        else:
+            shutil.rmtree(target, ignore_errors=True)
+        raise
     if not exists:
-        os.rename(target, folder)
+        _sync(parent)
+        _sync(os.path.dirname(parent))  # the artist's folder may be new too
     shutil.rmtree(staging)
 
 
@@ -1155,11 +1231,21 @@ def run_backup(argv, log):
 
 
 def load_config():
+    """The config file's settings; {} when there is no file.
+
+    A file that cannot be read stops the ripper: going on without its settings
+    would skip the backup, and save_config() would then write over them.
+    """
     try:
         with open(CONFIG_PATH) as f:
-            return json.load(f)
-    except (OSError, ValueError):
+            config = json.load(f)
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        raise SystemExit(f'Cannot read {CONFIG_PATH}: {e}. Fix it (or move it away) and try again.')
+    if not isinstance(config, dict):
+        raise SystemExit(f'Cannot read {CONFIG_PATH}: it should be a JSON object, {{"name": value, ...}}.')
+    return config
 
 
 def save_config(config):
@@ -1173,10 +1259,15 @@ def fmt_time(sectors):
     return f'{s // 60}:{s % 60:02d}'
 
 
-def detect_offset(reader, toc, pressings, log, search=1500):
-    """Find the drive's read offset by matching a middle track against AccurateRip."""
+def detect_offsets(reader, toc, pressings, log, search=1500):
+    """{read offset the drive may have: rippers who agree}, by matching a middle track against AccurateRip.
+
+    Other pressings of the same album are cut a little shifted, so they match
+    at other offsets than the drive's own, and one disc cannot tell which
+    match is which: see learn_offset().
+    """
     if len(toc.tracks) < 3 or not pressings:
-        return None
+        return {}
     # The shortest middle track keeps the read small.
     i = min(range(1, len(toc.tracks) - 1), key=lambda k: toc.span(k)[1] - toc.span(k)[0])
     wanted = {p[i][1] for p in pressings if p[i][1]}
@@ -1188,16 +1279,74 @@ def detect_offset(reader, toc, pressings, log, search=1500):
     length = (end - start) * SAMPLES_PER_SECTOR
     base = margin * SAMPLES_PER_SECTOR
     found = find_offset_candidates(raw, base, length, wanted, search)
-    # Other pressings of the same album are cut a little shifted, so they
-    # match at other offsets too. The drive's own offset is the one where the
-    # most rippers agree (summed confidence over v1 and v2 checksums).
-    best, best_conf = None, 0
+    matches = {}
     for k in found:
         crcs = accuraterip_checksums(raw[base + k : base + k + length], False, False)
         conf = sum(p[i][0] for p in pressings if p[i][1] in crcs)
-        if conf > best_conf:
-            best, best_conf = k, conf
-    return best
+        if conf:
+            matches[k] = conf
+    return matches
+
+
+def learn_offset(config, model, disc, matches):
+    """The likeliest read offset of the drive now that `disc` (its ID) matched at `matches`.
+
+    Returns (offset or None, whether that is certain). The drive's own offset
+    is the one every disc matches at; how far another pressing is shifted
+    differs from album to album. So an offset is settled (kept in
+    config['offsets']) once more discs match there than anywhere else, and at
+    least two do. Until then the matches are kept in config['offset_matches'].
+    """
+    settled = config.setdefault('offsets', {})
+    waiting = config.setdefault('offset_matches', {})
+    if model in settled and settled[model] in matches:
+        waiting.pop(model, None)
+        return settled[model], True
+    seen = waiting.setdefault(model, {})
+    if matches:
+        seen[disc] = {str(k): conf for k, conf in matches.items()}  # JSON's keys are strings
+    votes = collections.defaultdict(lambda: (0, 0))  # offset -> (discs, rippers)
+    for found in seen.values():
+        for k, conf in found.items():
+            discs, rippers = votes[int(k)]
+            votes[int(k)] = (discs + 1, rippers + conf)
+    if not votes:
+        return None, False
+    best, *others = sorted(votes, key=votes.get, reverse=True)
+    if votes[best][0] < 2 or any(votes[k][0] == votes[best][0] for k in others):
+        return best, False
+    settled[model] = best
+    del waiting[model]
+    return best, True
+
+
+def drive_offset(args, config, model, reader, pressings, log):
+    """The read offset to rip with: --offset, the remembered one, or what this disc tells."""
+    offsets = config.get('offsets', {})
+    offset = args.offset
+    if offset is None and (args.find_offset or model not in offsets):
+        matches = detect_offsets(reader, reader.toc, pressings, log)
+        offset, certain = learn_offset(config, model, reader.toc.musicbrainz_id(), matches)
+        if matches:
+            save_config(config)
+        if certain:
+            log(f'Read offset of this drive: {offset:+d} samples (remembered in {CONFIG_PATH})')
+        elif offset is not None and (matches or not args.find_offset):
+            log(
+                f'Read offset of this drive: probably {offset:+d} samples. It is remembered once another '
+                'disc (another album) agrees.'
+            )
+        elif args.find_offset:
+            raise SystemExit(
+                'Could not find the offset with this disc (it needs a disc with at '
+                'least 3 tracks that AccurateRip knows). Try another disc.'
+            )
+        else:
+            log(
+                'Read offset unknown (this disc cannot tell it); ripping with 0. '
+                'Run with --find-offset on another disc to set it.'
+            )
+    return offsets.get(model, 0) if offset is None else offset
 
 
 def main(argv=None):
@@ -1208,7 +1357,9 @@ def main(argv=None):
     ap.add_argument('--device', help='drive node, e.g. /dev/bsg/1:0:0:0 (default: the first CD drive)')
     ap.add_argument('--offset', type=int, help='drive read offset in samples (default: detect)')
     ap.add_argument(
-        '--find-offset', action='store_true', help='detect the drive read offset with this disc and remember it'
+        '--find-offset',
+        action='store_true',
+        help='detect the drive read offset with this disc (remembered once two albums agree)',
     )
     ap.add_argument('--release', help='which MusicBrainz release to use: number from the list, or its ID')
     ap.add_argument(
@@ -1279,7 +1430,7 @@ def main(argv=None):
     # ---- lookups
     try:
         pressings = fetch_accuraterip(toc)
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, ValueError) as e:
         log(f'AccurateRip lookup failed ({e}); tracks will be verified by reading twice.')
         pressings = []
     log(
@@ -1287,6 +1438,11 @@ def main(argv=None):
         if pressings
         else 'AccurateRip: this disc is not in the database'
     )
+
+    reader = Reader(drive, toc, 0, patience=args.patience)
+    if args.find_offset:  # this needs AccurateRip only, not to know what album it is
+        log(f'Read offset: {drive_offset(args, config, model, reader, pressings, log):+d}')
+        return 0
 
     hello = gnudb_hello(config)
     releases = find_releases(
@@ -1298,6 +1454,11 @@ def main(argv=None):
     release = None
     if not any(r.get('source', 'MusicBrainz') == 'MusicBrainz' and not r.get('similar') for r in releases):
         log(f'Add this disc to MusicBrainz, or attach it to its release there: {toc.musicbrainz_submit_url()}')
+    if args.release and not releases:
+        raise SystemExit(
+            f'--release {args.release}: no releases were found for this disc, so there is none to pick. Attach the '
+            'disc to its release on MusicBrainz (link above) and try again, or give --artist and --album.'
+        )
     if releases:
         log(f'{releases[0].get("source", "MusicBrainz")}:')
         for n, r in enumerate(releases, 1):
@@ -1347,30 +1508,8 @@ def main(argv=None):
         log(f'Then backed up with: {shlex.join(backup_cmd)}')
 
     # ---- read offset
-    offsets = config.setdefault('offsets', {})
-    reader = Reader(drive, toc, 0, patience=args.patience)
-    offset = args.offset
-    if offset is None and (args.find_offset or model not in offsets):
-        found = detect_offset(reader, toc, pressings, log)
-        if found is not None:
-            log(f'Read offset of this drive: {found:+d} samples (remembered in {CONFIG_PATH})')
-            offsets[model] = found
-            save_config(config)
-            offset = found
-        elif args.find_offset:
-            raise SystemExit(
-                'Could not find the offset with this disc (it needs a disc with at '
-                'least 3 tracks that AccurateRip knows). Try another disc.'
-            )
-        else:
-            log(
-                'Read offset unknown (this disc cannot tell it); ripping with 0. '
-                'Run with --find-offset on another disc to set it.'
-            )
-    if offset is None:
-        offset = offsets.get(model, 0)
-    reader.offset = offset
-    if args.find_offset or args.info:
+    offset = reader.offset = drive_offset(args, config, model, reader, pressings, log)
+    if args.info:
         log(f'Read offset: {offset:+d}')
         return 0
 

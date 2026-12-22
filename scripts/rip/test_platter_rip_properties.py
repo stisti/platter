@@ -27,10 +27,10 @@ u32 = st.integers(0, 2**32 - 1)
 
 
 class TestTocProperties:
-    @given(discs())
-    def test_parse_toc_finds_the_audio_tracks_and_where_the_audio_ends(self, disc):
+    @given(discs(), st.binary(max_size=40) | st.integers(0, 90).map(lambda n: bytes(8 * n)))
+    def test_parse_toc_finds_the_audio_tracks_and_where_the_audio_ends(self, disc, padding):
         entries, expected = disc
-        toc = pr.parse_toc(read_toc_response(entries))
+        toc = pr.parse_toc(read_toc_response(entries) + padding)
         assert toc.tracks == expected.tracks
         assert toc.leadout == expected.leadout
         assert toc.preemphasis == expected.preemphasis
@@ -177,6 +177,7 @@ class TestNameProperties:
         assert safe
         assert pr._UNSAFE.search(safe) is None
         assert not safe.endswith('.'), 'Windows drops a trailing dot'
+        assert not safe.startswith('.'), 'Platter skips hidden files and folders'
         assert safe == safe.strip(), 'no blank at either end, not even an invisible one'
         assert len(safe.encode()) <= max(limit, 1)
 

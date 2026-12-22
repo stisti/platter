@@ -1,15 +1,18 @@
 """Tests for platter_rip's pure parts. Run: npm run test:rip"""
 
+import http.server
 import random
 import re
 import struct
 import sys
+import threading
 import urllib.error
 
 import numpy as np
 import pytest
 
 import platter_rip as pr
+from conftest import KITARO_TOC
 from helpers import Clock, FakeDrive, reference_checksums
 from strategies import read_toc_response
 
@@ -40,6 +43,10 @@ class TestToc:
         id1, _id2, cddb = kitaro.accuraterip_ids()
         assert id1 == sum(lba for _, lba in kitaro.tracks) + 192483
         assert cddb & 0xFF == 9
+
+    def test_padding_after_the_lead_out_is_not_tracks(self, kitaro):
+        toc = pr.parse_toc(KITARO_TOC.ljust(804, b'\0'))
+        assert (toc.tracks, toc.leadout) == (kitaro.tracks, kitaro.leadout)
 
     def test_enhanced_cd(self):
         # Audio tracks 1-2, data track 3 in a second session.
@@ -112,6 +119,10 @@ class TestNaming:
             ('Trailing dots...', 'Trailing dots'),
             ('No-break space\xa0.', 'No-break space'),
             ('喜多郎', '喜多郎'),
+            ('...And Justice for All', 'And Justice for All'),
+            ('.38 Special', '38 Special'),
+            (' . .hidden', 'hidden'),
+            ('...', '_'),
         ],
     )
     def test_safe_name(self, name, safe):
@@ -245,6 +256,62 @@ class TestOutput:
         assert staging.exists()  # the rip is kept
 
 
+class TestInstallOnARemovableDrive:
+    @pytest.mark.parametrize('new_album', [True, False])
+    def test_the_rip_is_deleted_only_when_the_copy_is_on_the_drive(self, tmp_path, monkeypatch, new_album):
+        folder = tmp_path / 'Music' / 'Artist' / 'Album'
+        if not new_album:
+            folder.mkdir(parents=True)
+        staging = staged(tmp_path, {'01 A.flac': b'one', 'cover.jpg': b'img'})
+        synced, at_deletion = set(), []
+        real_fsync, real_rmtree = pr.os.fsync, pr.shutil.rmtree
+
+        def fsync(fd):
+            synced.add(pr.os.fstat(fd).st_ino)
+            real_fsync(fd)
+
+        def rmtree(path, **kwargs):
+            if path == staging:
+                at_deletion.append(set(synced))
+            real_rmtree(path, **kwargs)
+
+        monkeypatch.setattr(pr.os, 'fsync', fsync)
+        monkeypatch.setattr(pr.shutil, 'rmtree', rmtree)
+        pr.install_album(staging, folder)
+        needed = [folder, *folder.iterdir()] + ([folder.parent, folder.parent.parent] if new_album else [])
+        assert {p.stat().st_ino for p in needed} <= at_deletion[0]
+
+    @pytest.mark.parametrize('step', ['copyfile', 'replace'])
+    @pytest.mark.parametrize('new_album', [True, False])
+    def test_a_failed_copy_leaves_nothing_and_can_be_done_again(self, tmp_path, monkeypatch, new_album, step):
+        folder = tmp_path / 'Artist' / 'Album'
+        folder.parent.mkdir()
+        if not new_album:
+            folder.mkdir()
+            (folder / '1-01 A.flac').write_bytes(b'disc 1')
+        disc_1 = [] if new_album else ['1-01 A.flac']
+        staging = staged(tmp_path, {'2-01 B.flac': b'one', '2-02 C.flac': b'two'})
+        module = {'copyfile': pr.shutil, 'replace': pr.os}[step]
+        real = getattr(module, step)
+
+        def full_drive(src, dst):
+            if '2-02' in str(src):
+                if step == 'copyfile':
+                    pr.os.close(pr.os.open(dst, pr.os.O_CREAT | pr.os.O_WRONLY))  # it got as far as this
+                raise OSError(28, 'No space left on device')
+            return real(src, dst)
+
+        with monkeypatch.context() as m:
+            m.setattr(module, step, full_drive)
+            with pytest.raises(OSError, match='No space'):
+                pr.install_album(staging, folder)
+        assert listing(folder.parent) == ([] if new_album else ['Album'])
+        assert new_album or listing(folder) == disc_1
+        assert listing(staging) == ['2-01 B.flac', '2-02 C.flac'], 'the rip is kept'
+        pr.install_album(staging, folder)
+        assert listing(folder) == [*disc_1, '2-01 B.flac', '2-02 C.flac']
+
+
 class DamagedDrive(FakeDrive):
     """FakeDrive whose sectors in [bad_from, bad_to) read differently the first
     `noisy_reads` times each is read (forever if None). Every READ CD costs
@@ -307,7 +374,7 @@ class TestDamagedDisc:
         drive = DamagedDrive(6000, 260, 780, clock, noisy_reads=2)
         _, v = verify(drive, patience=0)
         assert (v.differing, v.uncertain, v.gave_up) == (20, 0, False)
-        assert drive.flushes() == 2
+        assert drive.flushes() == 1 + 2  # one before the second read
         start, end = TWO_TRACKS.span(0)
         assert v.raw == FakeDrive(6000).read_cd(start, end - start)
 
@@ -326,7 +393,7 @@ class TestDamagedDisc:
         drive = DamagedDrive(6000, 0, 3000, clock, cost=0.2)
         _, v = verify(drive, patience=0)
         assert not v.gave_up
-        assert drive.flushes() == pr.REREAD_ROUNDS
+        assert drive.flushes() == 1 + pr.REREAD_ROUNDS
 
     def test_unsettled_chunk_keeps_the_first_read_on_a_tie(self, clock, logs):
         drive = DamagedDrive(6000, 26, 52, clock)  # one chunk, always noisy
@@ -362,6 +429,121 @@ class TestDamagedDisc:
         assert reader.unreadable == 1
         assert len(drive.calls) == pr.CHUNK_ATTEMPTS + 26
         assert data[: 4 * pr.SECTOR] == FakeDrive(6000).read_cd(26, 4)
+
+
+class CachingDrive(FakeDrive):
+    """FakeDrive that answers from its cache of the last 900 sectors (2 MB) when it can,
+    and misreads sector `bad` the first time it takes it from the disc."""
+
+    def __init__(self, sectors, bad):
+        super().__init__(sectors)
+        self.bad = bad
+        self.cache = {}
+
+    def read_cd(self, lba, count):
+        wanted = range(lba, lba + count)
+        if not all(s in self.cache for s in wanted):
+            for s in wanted:
+                self.cache.pop(s, None)
+                self.cache[s] = super().read_cd(s, 1)
+            if self.bad in wanted:
+                self.cache[self.bad] = b'\x55' * pr.SECTOR
+                self.bad = None
+            for s in list(self.cache)[:-900]:
+                del self.cache[s]
+        return b''.join(self.cache[s] for s in wanted)
+
+
+@pytest.fixture
+def drive_answering(monkeypatch):
+    """A real Drive whose commands are answered by the given function (cdb, length) -> bytes."""
+
+    def drive_answering(answer):
+        drive = pr.Drive('/dev/null')
+        monkeypatch.setattr(drive, 'command', answer)
+        return drive
+
+    return drive_answering
+
+
+@pytest.mark.usefixtures('sleeps')
+def test_a_read_that_comes_back_short_is_a_failed_read(drive_answering):
+    disc = FakeDrive(400)
+
+    def answer(cdb, length):
+        lba, count = int.from_bytes(cdb[2:6], 'big'), int.from_bytes(cdb[6:9], 'big')
+        data = disc.read_cd(lba, count)
+        return data[: -pr.SECTOR] if lba == 26 and count > 1 else data
+
+    drive = drive_answering(answer)
+    with pytest.raises(pr.ScsiError, match='came back'):
+        drive.read_cd(26, 26)
+    reader = pr.Reader(drive, THREE_TRACKS, 0)
+    raw, _ = reader.read_track(0)
+    assert raw == disc.read_cd(0, 100)  # read sector by sector instead, nothing moved
+    assert reader.unreadable == 0
+
+
+class MoodyDrive(FakeDrive):
+    """FakeDrive whose sector 30 fails in some reads of the track, given as a string: 'x' fails,
+    '.' reads. Its last mood lasts. Reads far away (cache flushes) don't count."""
+
+    def __init__(self, moods):
+        super().__init__(6000)
+        self.moods = list(moods)
+
+    def read_cd(self, lba, count):
+        if lba <= 30 < lba + count and self.moods[0] == 'x':
+            raise pr.ScsiError('read')
+        return super().read_cd(lba, count)
+
+
+@pytest.mark.usefixtures('sleeps')
+@pytest.mark.parametrize(
+    'moods, uncertain',
+    [
+        ('x.x.', 0),  # the two failed reads are equal (zeros), but the good read stands against them
+        ('x.x', 1),  # it never reads again: the one good read is kept, though not confirmed
+        ('.x', 1),
+        ('x..', 0),
+    ],
+)
+def test_the_zeros_of_a_failed_read_never_win_over_a_good_read(monkeypatch, logs, moods, uncertain):
+    drive = MoodyDrive(moods)
+    reader = pr.Reader(drive, TWO_TRACKS, 0, patience=0)
+    raw_sectors = reader.raw_sectors
+
+    def next_mood_after(*args):
+        data = raw_sectors(*args)
+        drive.moods[: len(drive.moods) > 1] = []
+        return data
+
+    monkeypatch.setattr(reader, 'raw_sectors', next_mood_after)
+    raw, window = reader.read_track(0)
+    v = reader.verify_track(0, raw, window, logs.append)
+    assert v.raw == FakeDrive(6000).read_cd(0, 3000)
+    assert v.uncertain == uncertain
+
+
+@pytest.mark.usefixtures('sleeps')
+def test_a_sector_that_never_reads_does_not_cost_every_round(clock, logs):
+    drive = DamagedDrive(6000, 40, 41, clock, noisy_reads=2, unreadable={30})
+    reader = pr.Reader(drive, TWO_TRACKS, 0, patience=0, clock=clock)
+    raw, window = reader.read_track(0)
+    v = reader.verify_track(0, raw, window, logs.append)
+    assert v.uncertain == 0
+    assert drive.flushes() < pr.REREAD_ROUNDS
+
+
+@pytest.mark.parametrize('track', [0, 1, 2])
+def test_a_misread_of_a_short_track_is_not_confirmed_by_the_drive_cache(track, logs):
+    toc = pr.Toc([(1, 0), (2, 400), (3, 5600)], 6000)  # 5 s, 69 s, 5 s
+    start, end = toc.span(track)
+    reader = pr.Reader(CachingDrive(6000, bad=start + 10), toc, 0, patience=0)
+    raw, window = reader.read_track(track)
+    v = reader.verify_track(track, raw, window, logs.append)
+    assert (v.differing, v.uncertain) == (1, 0)
+    assert v.raw == FakeDrive(6000).read_cd(start, end - start)
 
 
 def http_error(code, retry_after=None):
@@ -668,3 +850,207 @@ class TestBackup:
         with pytest.raises(SystemExit):
             pr.main(['--backup', 'true', '--no-backup'])
         assert 'not allowed with' in capsys.readouterr().err
+
+
+@pytest.fixture
+def config_file(tmp_path, monkeypatch):
+    path = tmp_path / 'platter-rip.json'
+    monkeypatch.setattr(pr, 'CONFIG_PATH', str(path))
+    return path
+
+
+class TestConfig:
+    def test_no_file_is_an_empty_config(self, config_file):
+        assert pr.load_config() == {}
+
+    def test_saved_settings_are_loaded(self, config_file):
+        pr.save_config({'backup_command': 'x', 'offsets': {'drive': 6}})
+        assert pr.load_config() == {'backup_command': 'x', 'offsets': {'drive': 6}}
+
+    @pytest.mark.parametrize('text', ['{"backup_command": "x",}', '', '[]'])
+    def test_a_file_that_does_not_parse_stops_the_ripper_and_is_kept(self, config_file, text):
+        config_file.write_text(text)
+        with pytest.raises(SystemExit, match='Cannot read'):
+            pr.main(['--info'])
+        assert config_file.read_text() == text
+
+
+class TestCover:
+    @pytest.mark.parametrize(
+        'problem',
+        [urllib.error.URLError('no route'), TimeoutError('timed out'), ConnectionResetError(), http_error(503)],
+    )
+    def test_a_cover_that_cannot_be_fetched_is_left_out(self, monkeypatch, problem):
+        monkeypatch.setattr(pr, 'http_get', answers(problem))
+        assert pr.fetch_cover('r') is None
+
+    def test_a_smaller_cover_when_the_large_one_is_missing(self, monkeypatch):
+        monkeypatch.setattr(pr, 'http_get', answers(http_error(404), b'img'))
+        assert pr.fetch_cover('r') == b'img'
+
+
+@pytest.fixture
+def insert(monkeypatch, config_file):
+    """Puts a disc in the (fake) drive; returns the drive. Both databases know nothing
+    unless a test says otherwise; nothing here may reach the network."""
+
+    def insert(toc, drive=None):
+        drive = drive or FakeDrive(toc.leadout)
+        for name in ('wait_ready', 'set_max_speed', 'eject', 'close'):
+            setattr(drive, name, lambda: None)
+        drive.read_toc = lambda: toc
+        monkeypatch.setattr(pr, 'open_drive', lambda path: drive)
+        return drive
+
+    def no_network(url, accept=None):
+        raise AssertionError(f'asked for {url}')
+
+    monkeypatch.setattr(pr, 'http_get', no_network)
+    monkeypatch.setattr(pr, 'find_drives', lambda: [('/dev/bsg/fake', 'Fake Drive')])
+    monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc: [])
+    monkeypatch.setattr(pr, 'find_releases', lambda *args, **kwargs: [])
+    return insert
+
+
+class TestAccurateRipAnswer:
+    @pytest.mark.parametrize(
+        'data', [b'<html><body>Please log in to the hotel network</body></html>', b'\x09' + bytes(30)]
+    )
+    def test_an_answer_that_is_no_dbar_file_does_not_stop_the_ripper(self, monkeypatch, insert, capsys, data):
+        with pytest.raises(ValueError, match='not a complete'):
+            pr.parse_accuraterip(data)
+        insert(THREE_TRACKS)
+        monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc: pr.parse_accuraterip(data))
+        assert pr.main(['--info', '--offset', '0']) == 0
+        assert 'AccurateRip lookup failed' in capsys.readouterr().out
+
+
+class TestHttp:
+    @pytest.fixture
+    def cut_short(self, monkeypatch):
+        """URL of a server that closes the connection in the middle of its answer."""
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '100')
+                self.end_headers()
+                self.wfile.write(b'{"releases":')
+
+            def log_message(self, *args):
+                pass
+
+        monkeypatch.setenv('no_proxy', '*')
+        with http.server.HTTPServer(('127.0.0.1', 0), Handler) as server:
+            threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+            yield f'http://127.0.0.1:{server.server_port}/'
+            server.shutdown()
+
+    def test_an_answer_cut_short_is_a_network_error_and_retried(self, cut_short, sleeps, logs):
+        with pytest.raises(urllib.error.URLError):
+            pr.http_get(cut_short)
+        with pytest.raises(pr.Unavailable, match='IncompleteRead'):
+            pr._retrying('MusicBrainz', lambda: pr.http_get(cut_short), (5,), logs.append)
+        assert sleeps == [5]
+
+
+def pressings_at(toc, confidences):
+    """AccurateRip's pressings of a FakeDrive disc, for its middle track: {offset it matches at: confidence}."""
+    pressings = []
+    for offset, conf in confidences.items():
+        reader = pr.Reader(FakeDrive(toc.leadout), toc, offset)
+        raw, window = reader.read_track(1)
+        v1, _ = pr.accuraterip_checksums(reader.track_pcm(1, raw, window), False, False)
+        pressings.append([(0, 0), (conf, v1), (0, 0)])
+    return pressings
+
+
+class TestReadOffset:
+    """The user's drive is off by +6; the common pressing of the first album is cut 667 samples later."""
+
+    ALBUM_1 = THREE_TRACKS, {6: 10, 673: 200}
+    ALBUM_2 = pr.Toc([(1, 0), (2, 90), (3, 250)], 500), {-24: 80, 6: 50}
+
+    def test_every_pressing_that_matches_is_found(self, logs):
+        toc, confidences = self.ALBUM_1
+        reader = pr.Reader(FakeDrive(toc.leadout), toc, 0)
+        assert pr.detect_offsets(reader, toc, pressings_at(toc, confidences), logs.append) == confidences
+        assert pr.detect_offsets(reader, toc, [], logs.append) == {}
+
+    def test_one_disc_does_not_settle_it_however_popular_the_pressing(self):
+        config = {}
+        assert pr.learn_offset(config, 'D', 'disc 1', {6: 10, 673: 200}) == (673, False)
+        assert pr.learn_offset(config, 'D', 'disc 1', {6: 10, 673: 200}) == (673, False), 'the same disc again'
+        assert pr.learn_offset(config, 'D', 'disc 2', {}) == (673, False), 'a disc that cannot tell'
+        assert config['offsets'] == {}
+
+    def test_two_discs_that_agree_on_two_offsets_do_not_settle_it(self):
+        config = {}
+        pr.learn_offset(config, 'D', 'disc 1', {6: 10, 673: 200})
+        assert not pr.learn_offset(config, 'D', 'disc 2', {6: 10, 673: 200})[1]
+        assert pr.learn_offset(config, 'D', 'disc 3', {6: 1}) == (6, True)
+
+    def test_unknown_without_any_match(self):
+        assert pr.learn_offset({}, 'D', 'disc', {}) == (None, False)
+
+    def test_a_settled_offset_is_confirmed_or_outvoted(self):
+        config = {'offsets': {'D': 673}}
+        assert pr.learn_offset(config, 'D', 'disc 1', {673: 1, 6: 100}) == (673, True)
+        pr.learn_offset(config, 'D', 'disc 2', {6: 10})
+        assert config['offsets'] == {'D': 673}
+        assert pr.learn_offset(config, 'D', 'disc 3', {6: 10}) == (6, True)
+        assert config == {'offsets': {'D': 6}, 'offset_matches': {}}
+
+    def test_the_second_album_settles_it_and_other_settings_stay(self, monkeypatch, insert, config_file):
+        pr.save_config({'backup_command': 'x'})
+        for toc, confidences in (self.ALBUM_1, self.ALBUM_2):
+            assert 'offsets' not in pr.load_config() or pr.load_config()['offsets'] == {}
+            insert(toc)
+            pressings = pressings_at(toc, confidences)
+            monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc, found=pressings: found)
+            assert pr.main(['--info']) == 0
+        assert pr.load_config() == {'backup_command': 'x', 'offsets': {'Fake Drive': 6}, 'offset_matches': {}}
+
+    def test_find_offset_does_not_ask_what_album_it_is(self, monkeypatch, insert, capsys):
+        def lookup(*args, **kwargs):
+            raise SystemExit('Not ripping: MusicBrainz is unavailable')
+
+        toc, confidences = self.ALBUM_2
+        insert(toc)
+        pressings = pressings_at(toc, confidences)
+        monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc: pressings)
+        monkeypatch.setattr(pr, 'find_releases', lookup)
+        assert pr.main(['--find-offset']) == 0
+        assert 'Read offset: -24' in capsys.readouterr().out
+
+    def test_find_offset_with_a_disc_that_cannot_tell(self, insert):
+        insert(THREE_TRACKS)
+        with pytest.raises(SystemExit, match='Could not find the offset'):
+            pr.main(['--find-offset'])
+
+
+class TestReleaseOption:
+    @pytest.mark.parametrize('choice', ['1', 'c0b9e0a5-1b0f-4d8a-9d3c-0f6f2f0a8f11'])
+    def test_it_is_refused_when_no_release_was_found(self, insert, tmp_path, choice):
+        insert(THREE_TRACKS)
+        with pytest.raises(SystemExit, match=f'--release {choice}: no releases were found'):
+            pr.main(['--dest', str(tmp_path), '--offset', '0', '--release', choice])
+
+    def test_without_it_an_unknown_disc_is_still_looked_at(self, insert):
+        insert(THREE_TRACKS)
+        assert pr.main(['--info', '--offset', '0']) == 0
+
+
+class TestWholeRip:
+    def test_a_disc_ends_up_in_the_music_folder(self, monkeypatch, insert, tmp_path):
+        insert(THREE_TRACKS)
+        music = tmp_path / 'Music'
+        music.mkdir()
+        monkeypatch.setattr(pr, 'STAGING_ROOT', str(tmp_path / 'cache'))
+        argv = ['--dest', str(music), '--offset', '0', '--artist', '.38 Special', '--album', '...Live']
+        assert pr.main(argv) == 0
+        album = music / '38 Special' / 'Live'
+        assert listing(album) == ['01 Track 1.flac', '02 Track 2.flac', '03 Track 3.flac']
+        assert pr.mutagen.flac.FLAC(album / '01 Track 1.flac')['ALBUM'] == ['...Live']
+        pcm, _ = pr.soundfile.read(album / '02 Track 2.flac', dtype='int16', always_2d=True)
+        assert pcm.tobytes() == FakeDrive(400).read_cd(100, 150)

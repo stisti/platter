@@ -81,12 +81,16 @@ MP4_NAMES = {'ORIGINALDATE': 'ORIGINALDATE', 'MUSICBRAINZ_RELEASEGROUPID': 'Musi
 
 
 def fold(s):
-    """Case-, accent- and punctuation-insensitive form for comparing names."""
+    """Case-, accent- and punctuation-insensitive form for comparing names.
+
+    A name of nothing but symbols ("÷", "!!!") stays as it is, or all of those would be the same.
+    """
+    symbols = ' '.join((s or '').split())
     s = unicodedata.normalize('NFKD', s or '')
     s = ''.join(c for c in s if not unicodedata.combining(c)).casefold()
     s = re.sub(r"[.'’`´]", '', s)
     s = re.sub(r'\s*[&+]\s*', ' and ', s)  # "X&Y" = "X & Y", "Light + Shade" = "Light and Shade"
-    return ' '.join(re.findall(r'\w+', s))
+    return ' '.join(re.findall(r'\w+', s)) or symbols
 
 
 def strip_disc(album):
@@ -425,7 +429,8 @@ def from_disc_lookup(album, response, exact):
 
     An exact disc ID is trusted. A near match by table of contents is not: CDs
     with similar track lengths are common, so it needs the title or the artist
-    to agree before it counts (otherwise None, and the album is searched by name).
+    to agree before it counts (otherwise None, and the album is searched by name),
+    and both before it is a "yes".
     """
     groups, credits = {}, collections.defaultdict(set)
     for r in response.get('releases', []):
@@ -454,8 +459,13 @@ def from_disc_lookup(album, response, exact):
         (g,) = groups.values()
         if not exact and not (named(g) or by_artist(g)):
             return None
-        ok = exact or named(g)
-        note = '' if named(g) else f'MusicBrainz calls it {describe_group(g)}'
+        ok = exact or (named(g) and by_artist(g))
+        if not named(g):
+            note = f'MusicBrainz calls it {describe_group(g)}'
+        elif not ok:
+            note = f'MusicBrainz: {describe_group(g)} by {" / ".join(sorted(credits[g["id"]]))}'
+        else:
+            note = ''
         return Match(method, 'yes' if ok else 'check', g.get('first-release-date', ''), g['id'], note)
     best = [g for g in groups.values() if named(g) and (exact or by_artist(g))]
     if len(best) == 1:
@@ -607,7 +617,8 @@ PLAN_HEADER = """\
 # apply          yes = write; no = leave alone; check = look first, then change to yes or no.
 #                same = found, and the year is the one the files already show: left alone
 #                (change to yes to write it anyway).
-#                Exact disc ID matches are "yes". Name searches and near matches are "check".
+#                Exact disc ID matches are "yes", and so are near matches with the same title
+#                and artist. Name searches and other near matches are "check".
 # original_date  what goes into ORIGINALDATE. You may type your own (YYYY or YYYY-MM-DD).
 # current_year   the year the files show now (DATE / YEAR tag), for comparison.
 # method         discid = exact CD match; toc = near-identical CD; search = by name; none = not found;
@@ -641,6 +652,41 @@ def read_plan(path):
         for k in row:
             row[k] = (row[k] or '').strip()
     return rows
+
+
+# What the user may change in a row.
+EDITABLE = ('apply', 'original_date', 'release_group')
+
+
+def untouched_plan(path):
+    """Where lookup keeps the plan as it wrote it, to tell later which rows the user edited."""
+    return f'{path}.as-written'
+
+
+def plan_edits(path):
+    """The rows of the plan at `path` that the user edited: {album key: {column: value}}.
+
+    Without the untouched copy next to it nobody can tell, so then every row
+    counts as edited but those of failed lookups that were left as they were.
+    """
+    if not os.path.exists(path):
+        return {}
+
+    def by_album(p):
+        return {album_key(r['album_artist'], r['album']): r for r in read_plan(p)}
+
+    rows = by_album(path)
+    written = by_album(untouched_plan(path)) if os.path.exists(untouched_plan(path)) else None
+    edits = {}
+    for key, row in rows.items():
+        values = {k: row[k].lower() if k == 'apply' else row[k] for k in EDITABLE}
+        if written is None:
+            edited = row.get('method') != 'error' or values['apply'] != 'no'
+        else:
+            edited = key not in written or any(values[k] != written[key][k] for k in EDITABLE)
+        if edited:
+            edits[key] = values
+    return edits
 
 
 DATE_FORMAT = re.compile(r'^\d{4}(-\d{2}(-\d{2})?)?$')
@@ -814,6 +860,7 @@ def remove_leftovers(root, log):
 
 
 def cmd_lookup(args, log):
+    edits = plan_edits(args.plan)  # first: a plan that cannot be read should not cost a whole lookup
     log(f'Reading tags in {args.dest} …')
     infos = scan(args.dest, log)
     albums = group_albums(infos)
@@ -849,13 +896,21 @@ def cmd_lookup(args, log):
             log(f'  {n}/{len(todo)}')
     order = {'check': 0, 'yes': 1, 'no': 2, 'same': 3}
     errors = sum(1 for r in rows if r['method'] == 'error')
-    rows.sort(key=lambda r: (order[r['apply']], fold(r['album_artist']), fold(r['album'])))
+    write_plan(untouched_plan(args.plan), rows)
+    kept = 0
+    for row in rows:
+        edit = edits.get(album_key(row['album_artist'], row['album']))
+        if edit:
+            row.update(edit)
+            kept += 1
+    # A value of "apply" the user mistyped comes first, to be seen.
+    rows.sort(key=lambda r: (order.get(r['apply'], -1), fold(r['album_artist']), fold(r['album'])))
     write_plan(args.plan, rows)
 
     count = collections.Counter(r['apply'] for r in rows)
     methods = collections.Counter(r['method'] for r in rows)
     log('')
-    log(f'Plan written to {args.plan}')
+    log(f'Plan written to {args.plan}' + (f'; kept your edits of {kept} row(s) of the last one' if kept else ''))
     log(
         f'  yes: {count["yes"]}   check: {count["check"]}   no: {count["no"]}   '
         f'same (year already right): {count["same"]}'
@@ -915,8 +970,11 @@ def cmd_apply(args, log):
             for f in files:
                 try:
                     added = rewrite(f.path, f.kind, tags, workdir)
-                except WriteError as e:
-                    log(f'  ! {e}')
+                except (WriteError, ValueError, struct.error, mutagen.MutagenError, OSError) as e:
+                    if not os.path.isdir(args.dest):
+                        raise SystemExit(f'{args.dest} is gone; was the drive unplugged? Run apply again to go on.')
+                    # One damaged or unwritable file; the original is as it was.
+                    log(f'  ! {e}' if f.path in str(e) else f'  ! {f.path}: {e}')
                     totals['failed'] += 1
                     continue
                 totals['files' if added else 'unchanged'] += 1
