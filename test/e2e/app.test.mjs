@@ -1656,3 +1656,43 @@ test('reloading while the app is still starting keeps the place in the queue', {
     assert.deepEqual({ title, index, state }, { title: 'Dogs', index: 1, state: 'paused' });
   });
 });
+
+test('seek bar: pressing it without moving it does not freeze it, and dragging it still seeks', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Dogs' }).click();
+    await waitForState(page, 'playing');
+    await bar(page).getByRole('button', { name: 'Pause' }).click();
+    await waitForState(page, 'paused');
+    await page.evaluate(() => window.platter.player.seek(0.75));
+    const slider = page.locator('.pb-seek-range');
+    const value = () => slider.evaluate((el) => Number(el.value));
+    await eventually(value, (v) => assert.ok(Math.abs(v - 500) <= 5, `slider at ${v}`));
+
+    // Press the thumb (in the middle now) and let go, on the slider and off it.
+    const box = await slider.boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    for (const [offX, offY, sought] of [[0, 0, 0.3], [0, -200, 0.6]]) {
+      await page.evaluate(() => window.platter.player.seek(0.75));
+      const before = await value();
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + offX, y + offY);
+      await page.mouse.up();
+      assert.equal(await value(), before, 'the press changed nothing');
+      await page.waitForTimeout(50);
+      await page.evaluate((s) => window.platter.player.seek(s), sought);
+      await eventually(value, (v) => assert.ok(Math.abs(v - (sought / 1.5) * 1000) <= 5, `slider at ${v} after moving to ${sought} s`));
+    }
+
+    // A real drag seeks to where it ends.
+    await page.evaluate(() => window.platter.player.seek(0.75));
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + box.width / 4, y, { steps: 4 });
+    await page.mouse.up();
+    const { time } = await playerState(page);
+    assert.ok(Math.abs(time - 1.125) < 0.05, `expected about three quarters of 1.5 s, got ${time}`);
+  });
+});
