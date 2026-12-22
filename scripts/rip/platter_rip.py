@@ -32,6 +32,7 @@ next to this file:  uv run --project scripts/rip scripts/rip/platter_rip.py
 
 import argparse
 import base64
+import contextlib
 import ctypes
 import fcntl
 import glob
@@ -1088,6 +1089,21 @@ def _digest(path):
     return h.digest()
 
 
+def _sync(path):
+    """Wait until a file or folder is on the drive itself, not only in memory."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+            with contextlib.suppress(OSError):  # only a hint: drop it from memory, so that checking it reads the drive
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        finally:
+            os.close(fd)
+    except OSError:
+        if not os.path.isdir(path):  # some file systems cannot sync a folder
+            raise
+
+
 def install_album(staging, folder):
     """Copy a finished album from `staging` into `folder`, verified, then delete `staging`.
 
@@ -1095,6 +1111,8 @@ def install_album(staging, folder):
     it (Platter skips names starting with '.') that is renamed into place at
     the end. If the album folder already exists, the files are added to it,
     each under a hidden name until its copy is verified. Never overwrites.
+    The staging folder goes only once the album is on the drive itself: the
+    drive may be unplugged the moment this is done.
     """
     names = sorted(os.listdir(staging))
     exists = os.path.isdir(folder)
@@ -1113,14 +1131,18 @@ def install_album(staging, folder):
         src = os.path.join(staging, name)
         tmp = os.path.join(target, f'.{name}.part')
         shutil.copyfile(src, tmp)
+        _sync(tmp)
         if _digest(tmp) != _digest(src):
             os.remove(tmp)
             raise SystemExit(
                 f'Copying {name} to {target} came out different; is the drive OK? The rip is kept in {staging}.'
             )
         os.replace(tmp, os.path.join(target, name))
+    _sync(target)
     if not exists:
         os.rename(target, folder)
+        _sync(parent)
+        _sync(os.path.dirname(parent))  # the artist's folder may be new too
     shutil.rmtree(staging)
 
 

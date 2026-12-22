@@ -249,6 +249,32 @@ class TestOutput:
         assert staging.exists()  # the rip is kept
 
 
+class TestInstallOnARemovableDrive:
+    @pytest.mark.parametrize('new_album', [True, False])
+    def test_the_rip_is_deleted_only_when_the_copy_is_on_the_drive(self, tmp_path, monkeypatch, new_album):
+        folder = tmp_path / 'Music' / 'Artist' / 'Album'
+        if not new_album:
+            folder.mkdir(parents=True)
+        staging = staged(tmp_path, {'01 A.flac': b'one', 'cover.jpg': b'img'})
+        synced, at_deletion = set(), []
+        real_fsync, real_rmtree = pr.os.fsync, pr.shutil.rmtree
+
+        def fsync(fd):
+            synced.add(pr.os.fstat(fd).st_ino)
+            real_fsync(fd)
+
+        def rmtree(path, **kwargs):
+            if path == staging:
+                at_deletion.append(set(synced))
+            real_rmtree(path, **kwargs)
+
+        monkeypatch.setattr(pr.os, 'fsync', fsync)
+        monkeypatch.setattr(pr.shutil, 'rmtree', rmtree)
+        pr.install_album(staging, folder)
+        needed = [folder, *folder.iterdir()] + ([folder.parent, folder.parent.parent] if new_album else [])
+        assert {p.stat().st_ino for p in needed} <= at_deletion[0]
+
+
 class DamagedDrive(FakeDrive):
     """FakeDrive whose sectors in [bad_from, bad_to) read differently the first
     `noisy_reads` times each is read (forever if None). Every READ CD costs
