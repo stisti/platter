@@ -279,6 +279,17 @@ test('nothing is adopted in a folder that is a mixed bag, or has no tagged track
   ]);
   assert.deepEqual(titles(mixed.sortedAlbums).sort(), ['Downloads', 'One', 'Three', 'Two']);
 
+  // Half is not most: with two albums, neither is the folder's.
+  const singles = [
+    track('Singles/a.flac', { TITLE: 'a', ARTIST: 'ABBA', ALBUM: 'Arrival', DATE: '1976', GENRE: 'Pop' }),
+    track('Singles/b.flac', { TITLE: 'b', ARTIST: 'Slayer', ALBUM: 'Reign', GENRE: 'Metal' }),
+    track('Singles/my recording.mp3', {}),
+  ];
+  const recording = buildLibrary(singles).tracks.get('Singles/my recording.mp3');
+  assert.deepEqual([recording.album, recording.year, recording.genres], ['Singles', null, []]);
+  const most = buildLibrary([...singles, track('Singles/c.flac', { TITLE: 'c', ARTIST: 'ABBA', ALBUM: 'Arrival' })]);
+  assert.equal(most.tracks.get('Singles/my recording.mp3').album, 'Arrival', 'two of three is');
+
   // A CD nobody could identify stays what it is: one album, in order.
   const unknown = buildLibrary([1, 2, 3].map((n) => track(`Tuntematon esittäjä/Tuntematon albumi (5.10.2024 19.51.45)/0${n} Raita ${n}.flac`, { ...PLACEHOLDER, TITLE: `Raita ${n}`, TRACKNUMBER: n })));
   assert.equal(unknown.albums.size, 1);

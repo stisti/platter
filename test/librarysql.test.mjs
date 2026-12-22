@@ -122,6 +122,25 @@ test('saved queries and setup SQL are kept, by name, and read back by a new inst
   assert.equal(again.setup, '-- mine');
 });
 
+test('saved queries and setup SQL that cannot be saved stay as they were', async () => {
+  const { sql, kv } = librarySql();
+  await sql.saveQuery('rock', 'SELECT 1');
+  await sql.setSetup('-- mine');
+  const { put } = kv;
+  kv.put = async () => {
+    throw new DOMException('full', 'QuotaExceededError');
+  };
+  await assert.rejects(sql.saveQuery('jazz', 'SELECT 2'), { name: 'QuotaExceededError' });
+  await assert.rejects(sql.deleteQuery('rock'), { name: 'QuotaExceededError' });
+  await assert.rejects(sql.setSetup('-- other'), { name: 'QuotaExceededError' });
+  assert.deepEqual([sql.saved, sql.setup], [[{ name: 'rock', sql: 'SELECT 1' }], '-- mine']);
+
+  kv.put = put;
+  await Promise.all([sql.saveQuery('jazz', 'SELECT 2'), sql.saveQuery('blues', 'SELECT 3')]);
+  assert.deepEqual(sql.saved.map((q) => q.name), ['blues', 'jazz', 'rock']);
+  assert.deepEqual(kv.map.get('savedQueries'), sql.saved);
+});
+
 test('unreadable saved queries or setup SQL are left out', async () => {
   const { sql } = librarySql({ kv: memoryKv({ savedQueries: [{ name: 'ok', sql: 'SELECT 1' }, null, { name: 2, sql: 'x' }], sqlSetup: 42 }) });
   await sql.init();

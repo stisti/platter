@@ -33,7 +33,20 @@ export function mountPlayerBar(app, host) {
   const total = h('span', { class: 'pb-time' }, '0:00');
   const seek = h('input', { class: 'range pb-seek-range', type: 'range', min: 0, max: 1000, step: 1, value: 0, 'aria-label': 'Seek' });
   let seeking = false;
-  seek.addEventListener('pointerdown', () => (seeking = true));
+  // Letting go without having changed the value fires no 'change', so the end
+  // of the press counts too, wherever the pointer is by then. 'change' comes
+  // right after 'pointerup' and must still find the value the user chose.
+  const release = () =>
+    setTimeout(() => {
+      if (!seeking) return;
+      seeking = false;
+      updateTime();
+    });
+  seek.addEventListener('pointerdown', () => {
+    seeking = true;
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, release, { once: true });
+  });
+  seek.addEventListener('blur', release);
   seek.addEventListener('input', () => {
     seeking = true;
     const f = seek.value / 1000;
@@ -266,7 +279,8 @@ export function mountQueuePanel(app, host) {
             tabIndex: 0,
             onClick: () => (i === player.queue.index ? app.togglePlay() : player.jump(i)),
             onKeydown: (event) => {
-              if (event.key === 'Enter') player.jump(i);
+              // Not when it is the row's Remove button that is pressed.
+              if (event.key === 'Enter' && event.target === event.currentTarget) player.jump(i);
             },
           },
           h(

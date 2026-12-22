@@ -213,6 +213,27 @@ test('an unexpected error is reported with the error, and never thrown', async (
   assert.deepEqual(events, ['scanned'], 'no recovered library when the store cannot be read');
 });
 
+test('a sync that cannot save a batch fails, and shows only what was saved', async () => {
+  const store = memoryTrackStore();
+  const { putMany } = store;
+  const full = new DOMException('full', 'QuotaExceededError');
+  let calls = 0;
+  store.putMany = async (records) => {
+    if (calls++ === 0) throw full;
+    return putMany(records);
+  };
+  const tree = songs(150); // more than one batch
+  const { outcome, lib } = await sync(fakeDirectory(tree), { store });
+  assert.deepEqual([outcome.status, outcome.error], ['failed', full]);
+  assert.equal(store.lastScan, null);
+  assert.deepEqual([...lib.tracks.keys()].sort(), [...store.tracks.keys()].sort(), 'the library shown is the library stored');
+
+  // The next scan reads and saves whatever is missing.
+  const again = await sync(fakeDirectory(tree), { lib, store });
+  assert.equal(again.outcome.status, 'done');
+  assert.equal(store.tracks.size, 150);
+});
+
 test('values a song adopts from its folder are shown but never saved', async () => {
   const album = {
     '01.flac': flac({ TITLE: 'Tagged', ARTIST: 'Pink Floyd', ALBUM: 'Animals', TRACKNUMBER: '1' }),

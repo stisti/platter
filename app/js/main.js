@@ -24,6 +24,7 @@ import { watchForUpdates } from './update.js';
 
 const PREFS_KEY = 'platter.prefs';
 const POSITION_KEY = 'platter.position';
+const NO_SCAN = Object.freeze({ active: false, progress: null, controller: null, root: null, quiet: false, replaced: false, finished: null });
 const LENSES = ['artists', 'albums', 'genres', 'songs'];
 
 const ROUTES = {
@@ -70,7 +71,12 @@ const app = {
   /** @type {Player} */
   player: null,
   prefs: loadPrefs(),
-  scan: { active: false, progress: null, controller: null },
+  /**
+   * The running scan: its progress, what stops it, the folder it reads,
+   * whether it is an automatic one, whether another scan is taking its place,
+   * and a promise for when it has ended.
+   */
+  scan: NO_SCAN,
   /** SQL over the library, for the Query page (librarysql.js); refills itself when its sources change. */
   sql: new LibrarySql({ library, playlists, covers, kv: kvStore }),
   scroller: $('view'),
@@ -175,10 +181,30 @@ const app = {
 
   // ---------------------------------------------------------- playlists
 
+  /**
+   * Runs `change`, a change to what is stored (a playlist, a saved query). If it
+   * cannot be saved nothing has changed: the user is told, and the answer is false.
+   * @param {() => Promise<unknown>} change
+   * @returns {Promise<boolean>}
+   */
+  async saved(change) {
+    try {
+      await change();
+      return true;
+    } catch (err) {
+      console.warn('Not saved:', err);
+      const why = err?.name === 'QuotaExceededError' ? 'There is no storage space left.' : `Chrome could not store it (${err?.message || err}).`;
+      toast(`Your change was not saved. ${why}`, { kind: 'error', duration: 8000 });
+      return false;
+    }
+  },
+
   async createPlaylist(tracks = []) {
     const name = await promptDialog({ title: 'New playlist', label: 'Playlist name', okLabel: 'Create' });
     if (!name) return null;
-    const playlist = await this.playlists.create(name, tracks.filter(Boolean).map((t) => t.path));
+    let playlist;
+    const paths = tracks.filter(Boolean).map((t) => t.path);
+    if (!(await this.saved(async () => (playlist = await this.playlists.create(name, paths))))) return null;
     this.navigate(`#/playlist/${encodeURIComponent(playlist.id)}`);
     return playlist;
   },
@@ -192,12 +218,11 @@ const app = {
     });
     if (!choice) return;
     let playlist;
-    if (choice.create) playlist = await this.playlists.create(choice.create, paths);
-    else {
-      playlist = this.playlists.get(choice.id);
-      await this.playlists.addTracks(choice.id, paths);
-    }
-    if (!playlist) return;
+    const saved = await this.saved(async () => {
+      if (choice.create) playlist = await this.playlists.create(choice.create, paths);
+      else if (await this.playlists.addTracks(choice.id, paths)) playlist = this.playlists.get(choice.id);
+    });
+    if (!saved || !playlist) return;
     toast(`Added to “${playlist.name}”`, {
       action: { label: 'Open', onClick: () => this.navigate(`#/playlist/${encodeURIComponent(playlist.id)}`) },
     });
@@ -217,7 +242,8 @@ const app = {
     if (problem) return refused(problem);
     const chosen = await promptDialog({ title: 'New smart playlist', label: 'Playlist name', value: name, okLabel: 'Create' });
     if (!chosen) return null;
-    const made = await this.playlists.createSmart(chosen, sql);
+    let made;
+    if (!(await this.saved(async () => (made = await this.playlists.createSmart(chosen, sql))))) return null;
     if (made.problem) return refused(made.problem);
     this.navigate(`#/playlist/${encodeURIComponent(made.playlist.id)}`);
     return made.playlist;
@@ -319,37 +345,56 @@ const app = {
 
   /**
    * Brings the library up to date with the drive (sync.js has the rules).
+   * One scan runs at a time. One that is running is left to finish, unless it
+   * is not the scan asked for: it reads a folder that is no longer the music
+   * folder, or it is an automatic one (which refuses large removals) and the
+   * user asks for a scan. Then it is stopped, and this one takes its place.
    * @param {{quiet?: boolean}} [options] quiet: no messages unless something changed
    */
   async rescan({ quiet = false } = {}) {
-    if (this.scan.active) return;
     if (this.source.state === 'needs-permission') await this.source.requestAccess();
+    // Looked at only now: being granted access starts an automatic scan.
+    while (this.scan.active) {
+      const { root, controller, finished } = this.scan;
+      const asked = !this.scan.quiet && !controller.signal.aborted;
+      if (root === this.source.root && (quiet || asked)) return;
+      this.scan.replaced = true;
+      controller.abort();
+      await finished;
+    }
     if (this.source.state !== 'connected') {
       if (!quiet) toast('Connect the music drive first, then scan.');
       return;
     }
-    const controller = new AbortController();
-    this.scan = { active: true, progress: { phase: 'walk', found: 0 }, controller };
+    this.scan = { active: true, progress: { phase: 'walk', found: 0 }, controller: new AbortController(), root: this.source.root, quiet, replaced: false };
+    this.scan.finished = this._runScan(this.scan, { quiet });
+    await this.scan.finished;
+  },
+
+  async _runScan(scan, { quiet }) {
+    const { root } = scan;
     refreshChrome();
     if (this.lib.tracks.size === 0) render();
 
     try {
       // The libraries it hands back arrive as `change` events (see showLibrary).
       const outcome = await this.library.sync({
-        root: this.source.root,
+        root,
         readTrack,
         buildCovers: (options) => this.covers.build({ ...options, getFile: (path) => this.source.getFile(path) }),
-        isAlive: async () => (await this.source.check()) === 'connected',
+        // Another folder chosen meanwhile answers for itself, not for this one.
+        isAlive: async () => (await this.source.check()) === 'connected' && this.source.root === root,
         quiet,
-        signal: controller.signal,
+        signal: scan.controller.signal,
         onProgress: (progress) => {
-          this.scan.progress = progress;
+          scan.progress = progress;
           refreshScanStatus();
         },
       });
-      reportSync(outcome, { quiet });
+      // What became of a scan that another one replaced is nobody's news.
+      if (!scan.replaced && this.source.root === root) reportSync(outcome, { quiet });
     } finally {
-      this.scan = { active: false, progress: null, controller: null };
+      this.scan = NO_SCAN;
       refreshChrome();
       if (!this.lib.tracks.size) render();
     }
@@ -731,7 +776,12 @@ function saveQueueSoon() {
   }, 400);
 }
 
+// Until the saved session is back, the player is empty: saving that would lose
+// the place in the queue when the window closes (or is reloaded) while starting.
+let sessionRestored = false;
+
 function savePosition() {
+  if (!sessionRestored) return;
   try {
     const { queue } = app.player;
     localStorage.setItem(POSITION_KEY, JSON.stringify({ index: queue.index, id: queue.current()?.id ?? null, position: app.player.currentTime }));
@@ -762,10 +812,19 @@ async function restoreSession() {
   app.player.restore({ queue, position });
 }
 
+/** Inputs that take no text: they keep focus after a click, but the player's keys still work. */
+const NOT_TYPED_IN = '[type=range], [type=checkbox], [type=radio], [type=button]';
+
+/** Whether keys pressed in `target` belong to it: text being typed, or a list being chosen from. */
+function takesKeys(target) {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.matches(`input:not(${NOT_TYPED_IN}), textarea, select`) || target.isContentEditable;
+}
+
 function wireKeyboard() {
   document.addEventListener('keydown', (event) => {
     const target = event.target;
-    const typing = target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
+    const typing = takesKeys(target);
     if (document.querySelector('dialog[open]')) return;
     if (event.key === '/' && !typing) {
       event.preventDefault();
@@ -778,6 +837,7 @@ function wireKeyboard() {
     }
     if (typing || event.altKey || event.metaKey) return;
     const inMenu = target instanceof HTMLElement && target.closest('.menu') !== null;
+    const onSlider = target instanceof HTMLElement && target.matches('[type=range]');
     const { player } = app;
     // Space is play/pause everywhere, as in any music player - even when a
     // button happens to have focus after a click (Enter still presses it).
@@ -790,6 +850,10 @@ function wireKeyboard() {
     } else if (event.key === 'ArrowLeft' && event.ctrlKey) {
       event.preventDefault();
       player.prev();
+    } else if (onSlider && event.key.startsWith('Arrow')) {
+      // the arrow keys move the slider
+    } else if (event.key === 'Enter' && target instanceof HTMLElement && target.matches('[type=checkbox]')) {
+      target.click(); // Space, which would do this, is play/pause
     } else if (event.key === 'ArrowRight' && !event.shiftKey) {
       event.preventDefault();
       player.seek(player.currentTime + 10);
@@ -800,11 +864,11 @@ function wireKeyboard() {
       player.muted = !player.muted;
     }
   });
-  // A focused button is pressed on Space *keyup*; stop that, since keydown already toggled playback.
+  // A focused button (or checkbox) is pressed on Space *keyup*; stop that, since keydown already toggled playback.
   document.addEventListener('keyup', (event) => {
     const target = event.target;
     if (event.key !== ' ' || !(target instanceof HTMLElement)) return;
-    if (target.matches('input, textarea, select') || target.closest('.menu, dialog')) return;
+    if (takesKeys(target) || target.closest('.menu, dialog')) return;
     event.preventDefault();
   });
 }
@@ -860,6 +924,12 @@ async function start() {
   app.playlists.addEventListener('change', () => {
     refreshPlaylistLinks();
     const { name } = parseRoute();
+    // The smart playlist being edited in the Query page was deleted: nothing is left to edit.
+    const { queryPlaylist } = app.prefs;
+    if (queryPlaylist && !app.playlists.get(queryPlaylist)) {
+      app.endSmartEdit();
+      if (name === 'query') render({ keepScroll: true });
+    }
     if (name === 'playlist' || name === 'playlists') render({ keepScroll: true });
   });
   app.covers.addEventListener('change', () => refreshCovers(app));
@@ -876,6 +946,7 @@ async function start() {
   refreshPlaylistLinks();
   bootStep = 'the saved play queue (IndexedDB)';
   await restoreSession();
+  sessionRestored = true;
 
   bootStep = 'the music drive';
   await app.source.init();

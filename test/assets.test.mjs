@@ -17,10 +17,11 @@ async function listFiles(dir) {
 }
 
 test('the service worker caches exactly the files the app consists of', async () => {
-  const sw = await readFile(join(APP_ROOT, 'sw.js'), 'utf8');
-  const listed = [...sw.match(/const ASSETS = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((p) => p !== './');
-  const actual = (await listFiles(APP_ROOT)).filter((p) => p !== 'sw.js');
-  assert.deepEqual(listed.slice().sort(), actual.sort(), 'update the ASSETS list in app/sw.js when adding or removing files');
+  const assets = JSON.parse(await readFile(join(APP_ROOT, 'assets.json'), 'utf8'));
+  assert.ok(assets.includes('./'), 'the page itself');
+  const listed = assets.filter((p) => p !== './');
+  const actual = (await listFiles(APP_ROOT)).filter((p) => p !== 'sw.js' && p !== 'assets.json');
+  assert.deepEqual(listed.slice().sort(), actual.sort(), 'update app/assets.json when adding or removing files');
 });
 
 test('every local import and manifest icon points at a file that exists', async () => {

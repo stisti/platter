@@ -13,6 +13,7 @@
 
 import { loadSqlite as defaultLoadSqlite, LibraryDatabase, QueryError } from './sqldb.js';
 import { libraryRows } from './sqlrows.js';
+import { serial } from './serial.js';
 
 /**
  * @import { Library, Track, Album } from './library.js'
@@ -85,6 +86,7 @@ export class LibrarySql {
     /** @type {LibraryDatabase|null} */
     this._db = null;
     this._stale = true;
+    this._serial = serial();
     const stale = () => {
       this._stale = true;
     };
@@ -102,22 +104,34 @@ export class LibrarySql {
     }
   }
 
-  /** Saves `sql` under `name`, replacing a query of the same name. */
-  async saveQuery(name, sql) {
-    this.saved = sortByName([...this.saved.filter((q) => q.name !== name), { name, sql }]);
-    await this.kv.put(SAVED_KEY, this.saved);
+  /**
+   * Saves `sql` under `name`, replacing a query of the same name. This,
+   * deleteQuery and setSetup change nothing if the store refuses, and reject.
+   */
+  saveQuery(name, sql) {
+    return this._saveQueries((saved) => [...saved.filter((q) => q.name !== name), { name, sql }]);
   }
 
-  async deleteQuery(name) {
-    this.saved = this.saved.filter((q) => q.name !== name);
-    await this.kv.put(SAVED_KEY, this.saved);
+  deleteQuery(name) {
+    return this._saveQueries((saved) => saved.filter((q) => q.name !== name));
+  }
+
+  /** @param {(saved: SavedQuery[]) => SavedQuery[]} change */
+  _saveQueries(change) {
+    return this._serial(async () => {
+      const saved = sortByName(change(this.saved));
+      await this.kv.put(SAVED_KEY, saved);
+      this.saved = saved;
+    });
   }
 
   /** Replaces the setup SQL; the next query runs on tables refilled with it. */
-  async setSetup(sql) {
-    this.setup = sql;
-    this._stale = true;
-    await this.kv.put(SETUP_KEY, sql);
+  setSetup(sql) {
+    return this._serial(async () => {
+      await this.kv.put(SETUP_KEY, sql);
+      this.setup = sql;
+      this._stale = true;
+    });
   }
 
   /**

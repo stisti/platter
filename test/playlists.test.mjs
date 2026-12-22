@@ -169,6 +169,52 @@ test('every change is saved and announced; the saved playlists come back sorted 
   assert.deepEqual(changes, [b.id, a.id, b.id, a.id]);
 });
 
+test('a change that cannot be saved rejects, changes nothing and is not announced', async () => {
+  const { playlists, store, changes } = await playlistsApp();
+  const mix = await playlists.create('Mix', [THUNDER_ROAD, COVER_ME]);
+  const { playlist: smart } = await playlists.createSmart('Seventies', SPRINGSTEEN_70S);
+  const before = structuredClone(playlists.list);
+  changes.length = 0;
+
+  const working = { put: store.put, delete: store.delete };
+  store.put = store.delete = async () => {
+    throw new DOMException('full', 'QuotaExceededError');
+  };
+  const refused = {
+    create: () => playlists.create('New'),
+    createSmart: () => playlists.createSmart('New', SPRINGSTEEN_70S),
+    addTracks: () => playlists.addTracks(mix.id, [TENTH_AVENUE]),
+    removeAt: () => playlists.removeAt(mix.id, 0),
+    move: () => playlists.move(mix.id, 0, 1),
+    rename: () => playlists.rename(mix.id, 'Zzz'),
+    setSql: () => playlists.setSql(smart.id, 'SELECT path FROM tracks'),
+    remove: () => playlists.remove(mix.id),
+  };
+  for (const [name, change] of Object.entries(refused)) {
+    await assert.rejects(change, { name: 'QuotaExceededError' }, name);
+    assert.deepEqual(playlists.list, before, name);
+  }
+  assert.deepEqual(changes, []);
+
+  Object.assign(store, working);
+  await playlists.addTracks(mix.id, [TENTH_AVENUE]);
+  assert.deepEqual(store.playlists.get(mix.id).tracks, [THUNDER_ROAD, COVER_ME, TENTH_AVENUE], 'later changes work again');
+});
+
+test('changes made while an earlier one is being saved build on it', async () => {
+  const { playlists, store } = await playlistsApp();
+  const mix = await playlists.create('Mix', [THUNDER_ROAD]);
+  await Promise.all([
+    playlists.addTracks(mix.id, [COVER_ME]),
+    playlists.rename(mix.id, 'Mixed'),
+    playlists.addTracks(mix.id, [TENTH_AVENUE]),
+    playlists.move(mix.id, 2, 0),
+  ]);
+  assert.deepEqual(playlists.get(mix.id).tracks, [TENTH_AVENUE, THUNDER_ROAD, COVER_ME]);
+  assert.deepEqual(store.playlists.get(mix.id), playlists.get(mix.id));
+  assert.equal(mix.name, 'Mixed');
+});
+
 test('playlists that cannot be read are none', async () => {
   const playlists = new Playlists({
     store: { getAll: async () => { throw new Error('closed'); }, put: async () => {}, delete: async () => {} },

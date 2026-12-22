@@ -12,6 +12,7 @@
 // decides what to tell the user.
 
 import { explainSqlError } from './librarysql.js';
+import { serial } from './serial.js';
 
 /** @import { PlaylistRecord } from './sqlrows.js' */
 /** @import { Library, Track } from './library.js' */
@@ -53,7 +54,8 @@ const NO_SONGS = Object.freeze({ tracks: [], missing: 0, truncated: false, probl
 
 /**
  * All of the user's playlists: their records, kept in `store`, and the Playlist songs of each.
- * Sends `change` (`detail.id`) after each saved change.
+ * Sends `change` (`detail.id`) after each saved change. A change that cannot
+ * be saved rejects with the store's error and changes nothing.
  */
 export class Playlists extends EventTarget {
   /**
@@ -71,6 +73,7 @@ export class Playlists extends EventTarget {
     this.songsOfQuery = songsOfQuery;
     /** @type {StoredPlaylist[]} sorted by name */
     this.list = [];
+    this._serial = serial();
   }
 
   /** Reads the saved playlists; if they cannot be read, there are none. */
@@ -145,11 +148,8 @@ export class Playlists extends EventTarget {
   }
 
   /** A playlist of the songs at `paths`, in that order. */
-  async create(name, paths = []) {
-    const playlist = { id: newId(), name: name.trim() || 'New playlist', tracks: [...paths], created: Date.now(), updated: 0 };
-    this._add(playlist);
-    await this._save(playlist);
-    return playlist;
+  create(name, paths = []) {
+    return this._create({ name: name.trim() || 'New playlist', tracks: [...paths] });
   }
 
   /**
@@ -160,9 +160,7 @@ export class Playlists extends EventTarget {
   async createSmart(name, sql) {
     const problem = await this.queryProblem(sql);
     if (problem) return { playlist: null, problem };
-    const playlist = { id: newId(), name: name.trim() || 'New smart playlist', tracks: [], sql, created: Date.now(), updated: 0 };
-    this._add(playlist);
-    await this._save(playlist);
+    const playlist = await this._create({ name: name.trim() || 'New smart playlist', tracks: [], sql });
     return { playlist, problem: null };
   }
 
@@ -173,72 +171,92 @@ export class Playlists extends EventTarget {
    * @returns {Promise<{ playlist: StoredPlaylist|null, problem: string|null }>}
    */
   async setSql(id, sql) {
-    const playlist = this.get(id);
-    if (!isSmart(playlist)) return { playlist: null, problem: null };
+    if (!isSmart(this.get(id))) return { playlist: null, problem: null };
     const problem = await this.queryProblem(sql);
     if (problem) return { playlist: null, problem };
-    playlist.sql = sql;
-    await this._save(playlist);
-    return { playlist, problem: null };
+    return { playlist: await this._update(id, () => ({ sql })), problem: null };
   }
 
   async rename(id, name) {
-    const playlist = this.get(id);
-    if (!playlist || !name.trim()) return;
-    playlist.name = name.trim();
-    this._sort();
-    await this._save(playlist);
+    if (!name.trim()) return;
+    await this._update(id, () => ({ name: name.trim() }));
   }
 
-  async remove(id) {
-    const at = this.list.findIndex((p) => p.id === id);
-    if (at < 0) return;
-    this.list.splice(at, 1);
-    await this.store.delete(id);
-    this._changed(id);
+  remove(id) {
+    return this._serial(async () => {
+      if (!this.get(id)) return;
+      await this.store.delete(id);
+      this.list = this.list.filter((p) => p.id !== id);
+      this._changed(id);
+    });
   }
 
   /** Appends songs by path. Returns how many were added (none to a smart playlist). */
   async addTracks(id, paths) {
-    const playlist = this.get(id);
-    if (!playlist || isSmart(playlist) || !paths.length) return 0;
-    playlist.tracks.push(...paths);
-    await this._save(playlist);
-    return paths.length;
+    if (!paths.length) return 0;
+    return (await this._updateTracks(id, (tracks) => [...tracks, ...paths])) ? paths.length : 0;
   }
 
   async removeAt(id, index) {
-    const playlist = this.get(id);
-    if (!playlist || isSmart(playlist) || index < 0 || index >= playlist.tracks.length) return;
-    playlist.tracks.splice(index, 1);
-    await this._save(playlist);
+    await this._updateTracks(id, (tracks) => (index in tracks ? tracks.toSpliced(index, 1) : null));
   }
 
   async move(id, from, to) {
-    const playlist = this.get(id);
-    if (!playlist || isSmart(playlist)) return;
-    const n = playlist.tracks.length;
-    if (from === to || from < 0 || from >= n || to < 0 || to >= n) return;
-    const [path] = playlist.tracks.splice(from, 1);
-    playlist.tracks.splice(to, 0, path);
-    await this._save(playlist);
+    await this._updateTracks(id, (tracks) => {
+      if (from === to || !(from in tracks) || !(to in tracks)) return null;
+      return tracks.toSpliced(from, 1).toSpliced(to, 0, tracks[from]);
+    });
   }
 
-  /** @param {StoredPlaylist} playlist */
-  _add(playlist) {
-    this.list.push(playlist);
-    this._sort();
+  /** @param {{ name: string, tracks: string[], sql?: string }} fields */
+  _create(fields) {
+    return this._serial(async () => {
+      const now = Date.now();
+      const playlist = { id: newId(), ...fields, created: now, updated: now };
+      await this.store.put(playlist);
+      this.list.push(playlist);
+      this._sort();
+      this._changed(playlist.id);
+      return playlist;
+    });
+  }
+
+  /**
+   * Changes a playlist: `change` gets it as it is and gives the fields to
+   * replace, or null to leave it alone. The playlist itself changes only once
+   * the store has it; if that fails, this rejects and nothing has changed.
+   * @param {string} id
+   * @param {(playlist: StoredPlaylist) => Partial<StoredPlaylist>|null} change
+   * @returns {Promise<StoredPlaylist|null>}  the changed playlist, or null if nothing changed
+   */
+  _update(id, change) {
+    return this._serial(async () => {
+      const playlist = this.get(id);
+      const fields = playlist && change(playlist);
+      if (!fields) return null;
+      const changed = { ...playlist, ...fields, updated: Date.now() };
+      await this.store.put(changed);
+      Object.assign(playlist, changed);
+      this._sort();
+      this._changed(id);
+      return playlist;
+    });
+  }
+
+  /**
+   * Changes the list of a playlist of chosen songs (a smart one has none).
+   * @param {string} id
+   * @param {(tracks: string[]) => string[]|null} change
+   */
+  _updateTracks(id, change) {
+    return this._update(id, (playlist) => {
+      const tracks = isSmart(playlist) ? null : change(playlist.tracks);
+      return tracks && { tracks };
+    });
   }
 
   _sort() {
     this.list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
-  }
-
-  /** @param {StoredPlaylist} playlist */
-  async _save(playlist) {
-    playlist.updated = Date.now();
-    await this.store.put(playlist);
-    this._changed(playlist.id);
   }
 
   /** @param {string} id */

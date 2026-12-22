@@ -841,7 +841,7 @@ test('version: shown in the sidebar; a newly published one offers a reload', { s
     // "Publish" a new version. (context.route, not page.route: requests from
     // a page that a service worker controls bypass page.route.)
     const context = page.context();
-    const publish = (v) => context.route('**/js/version.js', (route) => route.fulfill({ contentType: 'text/javascript', body: `export const VERSION = '${v}';\n` }));
+    const publish = (v) => context.route('**/js/version.js*', (route) => route.fulfill({ contentType: 'text/javascript', body: `export const VERSION = '${v}';\n` }));
     await publish('99.0.0');
     await page.evaluate(() => window.platter.checkForUpdate());
     const banner = page.locator('#update-banner .banner');
@@ -862,7 +862,7 @@ test('version: shown in the sidebar; a newly published one offers a reload', { s
     await banner.getByRole('button', { name: 'Not now' }).click();
     await page.evaluate(() => window.platter.checkForUpdate());
     assert.equal(await banner.count(), 0);
-    await context.unroute('**/js/version.js');
+    await context.unroute('**/js/version.js*');
   });
 });
 
@@ -1485,5 +1485,375 @@ test('equalizer: if its sound engine will not start, playback pauses and says so
     await waitForState(page, 'playing');
     await waitForState(page, 'paused');
     await expectToast(page, /Press play to start the music/);
+  });
+});
+
+test('playlists and saved queries: a change that cannot be saved says so and leaves things as they were', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    const id = await page.evaluate(async () => (await window.platter.playlists.create('Keeper', ['Pink Floyd/Animals/02 - Dogs.flac'])).id);
+    await page.evaluate(() => {
+      // As when the disk is full: every write to IndexedDB is refused.
+      IDBObjectStore.prototype.put = IDBObjectStore.prototype.delete = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    const refused = async () => {
+      await expectToast(page, /Your change was not saved\. There is no storage space left\./);
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    };
+
+    await page.getByRole('button', { name: 'New playlist' }).first().click();
+    await page.locator('dialog .text-input').fill('Lost');
+    await page.locator('dialog').getByRole('button', { name: 'Create' }).click();
+    await refused();
+    await expectTexts(page, '#side-playlists .nav-link', ['Keeper']);
+
+    await page.goto(`${app.url}#/playlist/${id}`);
+    await page.locator('.hero').getByRole('button', { name: 'More options' }).click();
+    await page.locator('.menu-item', { hasText: 'Delete playlist' }).click();
+    await page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
+    await refused();
+    assert.equal(await page.locator('.hero h1').textContent(), 'Keeper', 'still there, and still open');
+
+    await page.goto(`${app.url}#/query`);
+    await page.locator('.query-setup summary').click();
+    await page.getByRole('textbox', { name: 'Setup SQL' }).fill('-- mine');
+    await page.getByRole('button', { name: 'Save and apply' }).click();
+    await refused();
+    assert.equal(await page.evaluate(() => window.platter.prefs.querySetupDraft), '-- mine', 'the text is kept as a draft');
+  });
+});
+
+/** Makes each music file take a while to open, so that a scan can be caught half-way. */
+const slowDrive = (page, ms) =>
+  page.evaluate((ms) => {
+    const { getFile } = FileSystemFileHandle.prototype;
+    FileSystemFileHandle.prototype.getFile = async function () {
+      await new Promise((resolve) => setTimeout(resolve, window.driveDelay));
+      return getFile.call(this);
+    };
+    window.driveDelay = ms;
+  }, ms);
+
+const OTHER_DRIVE = 'Other Drive';
+const otherSongs = () => Object.fromEntries(['One', 'Two', 'Three'].map((title, i) => [
+  `Other Band/Elsewhere/0${i + 1}.flac`,
+  buildFlac({ tags: { TITLE: title, ARTIST: 'Other Band', ALBUM: 'Elsewhere', TRACKNUMBER: String(i + 1) }, playable: true }),
+]));
+
+/** Library options → Choose another folder…, with the picker giving the other drive. */
+async function chooseOtherDrive(page) {
+  await stubFolderPicker(page, OTHER_DRIVE);
+  await page.evaluate(() => window.platter.chooseFolder());
+  await page.waitForFunction(() => !window.platter.scan.active);
+}
+
+test('choosing another folder during a scan stops that scan and scans the new folder', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await writeDrive(page, otherSongs(), OTHER_DRIVE);
+    await slowDrive(page, 400);
+    await page.evaluate(() => void window.platter.rescan());
+    await page.waitForFunction(() => window.platter.scan.progress?.phase === 'read');
+    await page.evaluate(() => (window.driveDelay = 20));
+    await chooseOtherDrive(page);
+
+    await expectToast(page, /Library updated: 3 songs added, 15 removed/);
+    assert.deepEqual(await page.evaluate(() => [...window.platter.lib.tracks.keys()].sort()), Object.keys(otherSongs()).sort());
+    assert.ok(!(await page.locator('.toast').allInnerTexts()).some((t) => /Scan stopped|disconnected/.test(t)), 'nothing about the scan that was replaced');
+    await page.locator('.card', { hasText: 'Elsewhere' }).hover();
+    await page.locator('.card', { hasText: 'Elsewhere' }).locator('.card-play').click();
+    await waitForState(page, 'playing');
+  });
+});
+
+test('choosing another folder while the drive is away replaces the library, however different', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await writeDrive(page, otherSongs(), OTHER_DRIVE);
+    await unplugDrive(page);
+    await page.evaluate(() => window.platter.source.check());
+    await page.waitForFunction(() => window.platter.source.state === 'disconnected');
+    // Coming back to "connected" starts an automatic scan, which would refuse to remove this much.
+    await slowDrive(page, 100);
+    await chooseOtherDrive(page);
+    assert.deepEqual(await page.evaluate(() => [...window.platter.lib.tracks.keys()].sort()), Object.keys(otherSongs()).sort());
+    assert.ok(!(await page.locator('.toast').allInnerTexts()).some((t) => /Most of your library|Scan stopped/.test(t)));
+  });
+});
+
+test('a scan that first had to ask for access is the one the user asked for, and can be stopped', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.addInitScript(() => {
+      let granted = false;
+      FileSystemDirectoryHandle.prototype.queryPermission = async () => (granted ? 'granted' : 'prompt');
+      FileSystemDirectoryHandle.prototype.requestPermission = async () => {
+        granted = true;
+        return 'granted';
+      };
+    });
+    const scanForNewMusic = async () => {
+      await page.waitForFunction(() => window.platter.source.state === 'needs-permission');
+      await page.locator('#side-footer').getByRole('button', { name: 'Library options' }).click();
+      await page.locator('.menu-item', { hasText: 'Scan for new music' }).click();
+    };
+
+    await reloadApp(app);
+    await slowDrive(page, 1000);
+    await scanForNewMusic();
+    await page.waitForFunction(() => window.platter.scan.progress?.phase === 'read' && !window.platter.scan.quiet);
+    await page.getByRole('button', { name: 'Stop scanning' }).click();
+    await expectToast(page, /Scan stopped\./);
+    await page.waitForFunction(() => !window.platter.scan.active);
+
+    // Most of the music is gone: an automatic scan would leave it, this one takes the user's word.
+    for (const folder of ['Pink Floyd', 'Miles Davis', 'Björk', 'Compilations', 'The Wall Band', 'Broken']) await removeFromDrive(page, folder);
+    await reloadApp(app);
+    await scanForNewMusic();
+    await expectToast(page, /Library updated: 13 removed\./);
+    assert.equal(await page.evaluate(() => window.platter.lib.tracks.size), 2);
+  });
+});
+
+test('reloading while the app is still starting keeps the place in the queue', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Pigs on the Wing 1' }).click();
+    await waitForState(page, 'playing');
+    await page.waitForTimeout(600); // let the queue reach the database, at its first song
+    await bar(page).getByRole('button', { name: 'Next' }).click();
+    await waitForTitle(page, 'Dogs');
+    await waitForState(page, 'playing');
+    await bar(page).getByRole('button', { name: 'Pause' }).click();
+    await waitForState(page, 'paused');
+    // Only the position says it is the second song: the saved queue still says the first.
+    await page.waitForTimeout(600);
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('platter');
+      open.onsuccess = () => {
+        const tx = open.result.transaction('kv', 'readwrite');
+        const kv = tx.objectStore('kv');
+        kv.get('queue').onsuccess = (event) => kv.put({ ...event.target.result, index: 0 }, 'queue');
+        tx.oncomplete = () => { open.result.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    }));
+
+    // The next start hangs on the database, and is reloaded.
+    await page.addInitScript(() => {
+      if (sessionStorage.hung) return;
+      sessionStorage.hung = 'yes';
+      indexedDB.open = () => ({});
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.platter?.player);
+    await page.reload();
+    await page.waitForSelector('body:not(.booting)');
+    const { title, index, state } = await playerState(page);
+    assert.deepEqual({ title, index, state }, { title: 'Dogs', index: 1, state: 'paused' });
+  });
+});
+
+test('seek bar: pressing it without moving it does not freeze it, and dragging it still seeks', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Dogs' }).click();
+    await waitForState(page, 'playing');
+    await bar(page).getByRole('button', { name: 'Pause' }).click();
+    await waitForState(page, 'paused');
+    await page.evaluate(() => window.platter.player.seek(0.75));
+    const slider = page.locator('.pb-seek-range');
+    const value = () => slider.evaluate((el) => Number(el.value));
+    await eventually(value, (v) => assert.ok(Math.abs(v - 500) <= 5, `slider at ${v}`));
+
+    // Press the thumb (in the middle now) and let go, on the slider and off it.
+    const box = await slider.boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    for (const [offX, offY, sought] of [[0, 0, 0.3], [0, -200, 0.6]]) {
+      await page.evaluate(() => window.platter.player.seek(0.75));
+      const before = await value();
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + offX, y + offY);
+      await page.mouse.up();
+      assert.equal(await value(), before, 'the press changed nothing');
+      await page.waitForTimeout(50);
+      await page.evaluate((s) => window.platter.player.seek(s), sought);
+      await eventually(value, (v) => assert.ok(Math.abs(v - (sought / 1.5) * 1000) <= 5, `slider at ${v} after moving to ${sought} s`));
+    }
+
+    // A real drag seeks to where it ends.
+    await page.evaluate(() => window.platter.player.seek(0.75));
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + box.width / 4, y, { steps: 4 });
+    await page.mouse.up();
+    const { time } = await playerState(page);
+    assert.ok(Math.abs(time - 1.125) < 0.05, `expected about three quarters of 1.5 s, got ${time}`);
+  });
+});
+
+test('queue: Enter on a row plays it, on its Remove button removes it', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Pigs on the Wing 1' }).click();
+    await waitForState(page, 'playing');
+    await bar(page).getByRole('button', { name: 'Pause' }).click();
+    await waitForState(page, 'paused');
+    await bar(page).getByRole('button', { name: 'Queue' }).click();
+
+    await page.locator('.queue-row', { hasText: 'Dogs' }).getByRole('button', { name: 'Remove from queue' }).focus();
+    await page.keyboard.press('Enter');
+    await expectTexts(page, '.queue-row .queue-text > :first-child', ['Pigs on the Wing 1', 'Pigs (Three Different Ones)']);
+    const { title, state } = await playerState(page);
+    assert.deepEqual({ title, state }, { title: 'Pigs on the Wing 1', state: 'paused' });
+
+    await page.locator('.queue-row', { hasText: 'Three Different' }).focus();
+    await page.keyboard.press('Enter');
+    await waitForTitle(page, 'Pigs (Three Different Ones)');
+  });
+});
+
+test('keyboard shortcuts work after clicking a slider or the equalizer switch, but not while typing', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Pigs on the Wing 1' }).click();
+    await waitForState(page, 'playing');
+    const muted = () => page.evaluate(() => window.platter.player.muted);
+    const focused = () => page.evaluate(() => document.activeElement.type);
+
+    await page.locator('.pb-seek-range').click();
+    assert.equal(await focused(), 'range');
+    await page.keyboard.press('Space');
+    await waitForState(page, 'paused');
+    // The slider keeps its arrow keys (one step, not 10 seconds); Ctrl+arrow is the player's.
+    await page.evaluate(() => window.platter.player.seek(0.75));
+    await page.keyboard.press('ArrowRight');
+    const { time } = await playerState(page);
+    assert.ok(time > 0.7 && time < 0.8, `one step from 0.75 s, got ${time}`);
+    await page.keyboard.press('Control+ArrowRight');
+    await waitForTitle(page, 'Dogs');
+    await waitForState(page, 'playing');
+
+    await page.locator('.pb-volume').click();
+    await page.keyboard.press('m');
+    assert.equal(await muted(), true);
+    await page.keyboard.press('k');
+    await waitForState(page, 'paused');
+
+    // The switch: Space plays and leaves it alone, Enter flips it.
+    await bar(page).locator('.pb-eq').click();
+    const onOff = page.locator('#eq-panel').getByRole('switch', { name: 'Equalizer on' });
+    await onOff.click();
+    assert.equal(await focused(), 'checkbox');
+    await page.keyboard.press('Space');
+    await waitForState(page, 'playing');
+    assert.equal(await onOff.isChecked(), true);
+    await page.keyboard.press('Enter');
+    assert.equal(await onOff.isChecked(), false);
+    await page.keyboard.press('k');
+    await waitForState(page, 'paused');
+
+    // Text is still text.
+    await page.locator('#search-input').click();
+    await page.keyboard.type('mk m');
+    assert.equal(await page.locator('#search-input').inputValue(), 'mk m');
+    assert.deepEqual([await muted(), (await playerState(page)).state], [true, 'paused']);
+  });
+});
+
+test("smart playlists: deleting one while its query is being edited gives the Query page its own SQL back", { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    const own = 'SELECT title FROM albums -- my own';
+    const [a, b] = await page.evaluate(async () => {
+      const { playlists } = window.platter;
+      const made = [];
+      for (const name of ['A', 'B']) made.push((await playlists.createSmart(name, `SELECT path FROM tracks -- ${name}`)).playlist.id);
+      return made;
+    });
+    const editor = page.getByRole('textbox', { name: 'SQL query' });
+    await page.goto(`${app.url}#/query`);
+    await editor.fill(own);
+
+    await page.goto(`${app.url}#/playlist/${a}`);
+    await page.locator('.hero').getByRole('button', { name: 'Edit query' }).click();
+    await page.waitForSelector('.query-editing');
+    assert.equal(await editor.inputValue(), 'SELECT path FROM tracks -- A');
+    // Deleting another playlist does not end the editing.
+    await page.evaluate(async () => {
+      const { playlists } = window.platter;
+      await playlists.remove((await playlists.create('Other')).id);
+    });
+    await expectCount(page, '.query-editing', 1);
+
+    await page.goto(`${app.url}#/playlist/${a}`);
+    await page.locator('.hero').getByRole('button', { name: 'More options' }).click();
+    await page.locator('.menu-item', { hasText: 'Delete playlist' }).click();
+    await page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
+    await page.waitForFunction(() => location.hash === '#/playlists');
+    await page.goto(`${app.url}#/query`);
+    await eventually(() => editor.inputValue(), (text) => assert.equal(text, own));
+
+    // And editing the next one still comes back to it.
+    await page.goto(`${app.url}#/playlist/${b}`);
+    await page.locator('.hero').getByRole('button', { name: 'Edit query' }).click();
+    await page.getByRole('button', { name: 'Stop editing the playlist' }).click();
+    await expectCount(page, '.query-editing', 0);
+    assert.equal(await editor.inputValue(), own);
+  });
+});
+
+test('a release that arrives only in part is not used: the app starts whole from its saved copy, offline too', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page, context } = app;
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    const source = (path) => readFile(new URL(`../../app/${path}`, import.meta.url), 'utf8');
+    const serve = (path, body) => context.route(`**/${path}`, (route) => route.fulfill({ contentType: path.endsWith('.json') ? 'application/json' : 'text/javascript', body }));
+    const release = () => page.evaluate(() => window.release ?? null);
+
+    // The next release: main.js needs a new export of views.js, and a new file.
+    await serve('js/main.js', `import { release } from './ui/views.js';\nimport { extra } from './extra.js';\nwindow.release = release + extra;\n${await source('js/main.js')}`);
+    await serve('js/extra.js', "export const extra = ' and more';\n");
+    await serve('assets.json', JSON.stringify([...JSON.parse(await source('assets.json')), 'js/extra.js']));
+    // The network goes away before views.js has arrived.
+    await context.route('**/js/ui/views.js', (route) => route.abort());
+    await reloadApp(app);
+    assert.equal(await release(), null, 'the version there was');
+    await waitForLibrary(page, SAMPLE_TRACKS);
+
+    // Offline altogether, from the same copy.
+    await context.route('**/*', (route) => route.abort());
+    await reloadApp(app);
+    assert.equal(await release(), null);
+    await waitForLibrary(page, SAMPLE_TRACKS);
+
+    // The network is back: the release is used, and then works offline, its new file included.
+    await context.unroute('**/*');
+    await context.unroute('**/js/ui/views.js');
+    await serve('js/ui/views.js', `export const release = 'new';\n${await source('js/ui/views.js')}`);
+    await reloadApp(app);
+    assert.equal(await release(), 'new and more');
+    await context.route('**/*', (route) => route.abort());
+    await reloadApp(app);
+    assert.equal(await release(), 'new and more');
+
+    // A network that never answers is not waited for: the saved copy again.
+    await context.unroute('**/*');
+    await context.route('**/js/ui/views.js', () => {});
+    await reloadApp(app);
+    assert.equal(await release(), 'new and more');
+
+    // Old copies do not pile up: the current one, at most the one before it, and the one being fetched.
+    const copies = await page.evaluate(async () => (await caches.keys()).filter((name) => name.startsWith('platter-app-')).length);
+    assert.ok(copies >= 1 && copies <= 3, `${copies} copies`);
+    app.problems.splice(0, Infinity, ...app.problems.filter((p) => !/Failed to load resource|ERR_FAILED/.test(p)));
   });
 });

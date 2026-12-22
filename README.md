@@ -71,6 +71,9 @@ is never uploaded: the page only reads the folder you choose, inside Chrome.
 | `M` | Mute |
 | `/` | Search |
 
+These also work right after clicking a slider or switch; a slider then keeps
+the plain arrow keys for itself, and `Enter` flips a switch.
+
 ### Equalizer
 
 Ten bands, from 31 Hz (deep bass) to 16 kHz (the top of the treble), each
@@ -456,7 +459,8 @@ as-is. The one runtime dependency, SQLite for the Query page, is vendored
 
 ```
 app/
-  index.html, manifest.webmanifest, sw.js   page shell, install manifest, offline copy
+  index.html, manifest.webmanifest   page shell, install manifest
+  sw.js, assets.json            the offline copy, and the list of files in it
   css/app.css
   js/
     flac.js, mp4.js, id3.js, bytes.js   tag readers (FLAC, M4A, MP3)
@@ -470,6 +474,7 @@ app/
     queue.js, player.js         play queue; audio playback with next-track preloading
     eq.js, equalizer.js         equalizer bands, presets and their maths; the Web Audio filters
     playlists.js                playlists, and what each one plays now (both kinds)
+    serial.js                   one change at a time, for what is saved before it is shown
     db.js                       IndexedDB storage
     genres.js, sqlrows.js       genre families; the library as SQL tables (schema and rows)
     sqldb.js                    SQLite in memory: loading it, filling it, running queries
@@ -537,8 +542,8 @@ simulate the drive with a folder in the browser's private file system, which
 provides the same kind of folder handle Chrome gives for a real drive —
 including the way it fails when the folder disappears.
 
-When adding or removing a file under `app/`, update the `ASSETS` list in
-`app/sw.js` (a test checks this).
+When adding or removing a file under `app/`, update the list in
+`app/assets.json` (a test checks this).
 
 ### Type checking
 

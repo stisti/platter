@@ -33,6 +33,7 @@
     "app/js/playlists.js",
     "app/js/queue.js",
     "app/js/scanner.js",
+    "app/js/serial.js",
     "app/js/sqldb.js",
     "app/js/sqlrows.js",
     "app/js/sync.js",

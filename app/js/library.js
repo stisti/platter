@@ -175,12 +175,12 @@ function foldersOfGuessedAlbums(records) {
   return folders;
 }
 
-/** Gives the `weak` tracks of a folder the album its `strong` ones mostly agree on, if they do. */
+/** Gives the `weak` tracks of a folder the album most of its `strong` ones (more than half) agree on, if they do. */
 function adoptAlbum(weak, strong) {
   if (!strong.length) return;
   const albumKey = mostCommon(strong.map((t) => keyOf(t.album)));
   const peers = strong.filter((t) => keyOf(t.album) === albumKey);
-  if (peers.length * 2 < strong.length) return; // a mixed bag: no album to adopt
+  if (peers.length * 2 <= strong.length) return; // a mixed bag: no album to adopt
   const [first] = peers;
   const oneArtist = peers.every((p) => keyOf(p.artist) === keyOf(first.artist));
   const albumArtist = mostCommon(peers.map((p) => p.albumArtist));

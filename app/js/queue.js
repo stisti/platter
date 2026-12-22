@@ -106,6 +106,15 @@ export class PlayQueue {
   }
 
   /**
+   * The entries a manual skip would go through after the current one, in
+   * order: up to the end, and round again from the start with repeat all.
+   */
+  following() {
+    const after = this.items.slice(this.index + 1);
+    return this.repeat === 'all' ? after.concat(this.items.slice(0, Math.max(this.index, 0))) : after;
+  }
+
+  /**
    * Advances. `auto` means the track ended by itself (so repeat-one replays
    * it); a manual skip always moves on. Returns null at the end of the queue.
    */

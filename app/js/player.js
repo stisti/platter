@@ -119,6 +119,11 @@ export class Player extends EventTarget {
     this._emit('volumechange');
   }
 
+  /** Whether music is playing, or will as soon as it has loaded. */
+  get _wantsToPlay() {
+    return this.state === 'playing' || this.state === 'loading';
+  }
+
   _isCurrentLoaded() {
     const entry = this.queue.current();
     return Boolean(entry && this._loaded && this._loaded.uid === entry.uid && !this.el.error);
@@ -177,7 +182,7 @@ export class Player extends EventTarget {
   }
 
   toggle() {
-    if (this.state === 'playing' || this.state === 'loading') this.pause();
+    if (this._wantsToPlay) this.pause();
     else this.play();
   }
 
@@ -213,15 +218,11 @@ export class Player extends EventTarget {
   }
 
   removeFromQueue(index) {
+    const following = this.queue.following();
     const wasCurrent = this.queue.remove(index);
     this._dropPreload();
-    this._emit('queuechange');
-    if (!wasCurrent) return;
-    if (this.queue.current()) {
-      this._loadCurrent({ autoplay: this.state === 'playing' || this.state === 'loading' });
-    } else {
-      this._stop();
-    }
+    if (wasCurrent) this._replaceCurrent(following);
+    else this._emit('queuechange');
   }
 
   moveInQueue(from, to) {
@@ -251,13 +252,30 @@ export class Player extends EventTarget {
   /** After a rescan: forget queue entries whose files are gone. */
   pruneQueue() {
     const before = this.queue.length;
+    const following = this.queue.following();
     const currentSurvived = this.queue.prune((id) => Boolean(this.getTrack(id)));
     if (this.queue.length === before) return;
     this._dropPreload();
+    if (currentSurvived) this._emit('queuechange');
+    else this._replaceCurrent(following);
+  }
+
+  /**
+   * The current entry has left the queue: the first of those that followed it
+   * and are still there takes its place, playing if it was. If none is, this
+   * is the end of the queue: rewind to its start and wait, as after its last song.
+   */
+  _replaceCurrent(following) {
+    const left = new Set(this.queue.items);
+    const next = following.find((entry) => left.has(entry));
+    this.queue.jump(next ? this.queue.items.indexOf(next) : 0);
     this._emit('queuechange');
-    if (currentSurvived) return;
-    if (this.queue.current()) this._loadCurrent({ autoplay: this.state === 'playing' });
-    else this._stop();
+    if (!next) {
+      this._stop();
+      return;
+    }
+    this._failures = 0;
+    this._loadCurrent({ autoplay: this._wantsToPlay });
   }
 
   // ---------------------------------------------------------- persistence
@@ -324,7 +342,7 @@ export class Player extends EventTarget {
 
     const track = this.getTrack(entry.id);
     if (!track) {
-      this._onTrackFailed('missing-file', null);
+      this._onTrackFailed('missing-file', null, autoplay);
       return;
     }
     if (autoplay) this._setState('loading');
@@ -333,7 +351,7 @@ export class Player extends EventTarget {
     try {
       file = await this.source.getFile(track.path);
     } catch (err) {
-      if (token === this._token) this._onLoadFailed(err, track);
+      if (token === this._token) this._onLoadFailed(err, track, autoplay);
       return;
     }
     if (token !== this._token) return; // the user moved on while the file was opening
@@ -366,15 +384,15 @@ export class Player extends EventTarget {
   }
 
   _onSilent() {
-    if (this.state !== 'playing' && this.state !== 'loading') return;
+    if (!this._wantsToPlay) return;
     this.el.pause();
     this._setState('paused');
     this._emit('error', { kind: 'blocked' });
   }
 
-  _onLoadFailed(err, track) {
+  _onLoadFailed(err, track, autoplay) {
     const code = err?.code;
-    if (code === 'missing-file') this._onTrackFailed('missing-file', track);
+    if (code === 'missing-file') this._onTrackFailed('missing-file', track, autoplay);
     else this._onDriveFailed(code ?? 'disconnected');
   }
 
@@ -386,8 +404,11 @@ export class Player extends EventTarget {
     this._emit('error', { kind: 'drive', state });
   }
 
-  /** This one track cannot be played: say so and move on, within reason. */
-  _onTrackFailed(reason, track) {
+  /**
+   * This one track cannot be played: say so and move on, within reason. The
+   * next one starts playing only if this one was meant to (`autoplay`).
+   */
+  _onTrackFailed(reason, track, autoplay) {
     this._failures++;
     this._emit('error', { kind: 'track', reason, track });
     const hasNext = this.queue.peekNext({ auto: false }) !== null;
@@ -397,7 +418,7 @@ export class Player extends EventTarget {
       return;
     }
     this.queue.next({ auto: false });
-    this._loadCurrent({ autoplay: true });
+    this._loadCurrent({ autoplay });
   }
 
   async _onMediaError() {
@@ -414,7 +435,7 @@ export class Player extends EventTarget {
     }
     if (token !== this._token) return;
     if (state === 'connected') {
-      this._onTrackFailed('unplayable', track);
+      this._onTrackFailed('unplayable', track, this._wantsToPlay);
     } else {
       // Drop the dead stream but remember where it was, so that play picks the
       // song up from the same spot once the drive is back.

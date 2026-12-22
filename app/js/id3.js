@@ -47,16 +47,25 @@ export async function parseMp3(reader) {
 
 async function readFrames(reader, major, tagFlags, tagEnd, out) {
   const tagUnsync = (tagFlags & 0x80) !== 0;
+  // Up to v2.3 the whole tag is unsynchronised, frame headers included, and
+  // frame sizes count the bytes before that: undo it first, then read frames.
+  // (In v2.4 it is done per frame, with sizes counted after it.)
+  const wholeTag = tagUnsync && major < 4;
+  if (wholeTag) {
+    reader = await synchronisedTag(reader, tagEnd);
+    tagEnd = reader.size;
+  }
   let pos = await firstFramePos(reader, major, tagFlags);
   if (pos === null) return;
   let pictureType = -1;
 
   for (let frame; (frame = await readFrameHeader(reader, pos, major, tagEnd)); pos = frame.end) {
-    const body = frameBody(frame, major, tagUnsync);
+    const body = frameBody(frame, major, tagUnsync && !wholeTag);
     if (!body) continue;
     if (FRAME_MAP[body.id]) {
       await readTextFrame(reader, body, out.tags);
-    } else if ((body.id === 'APIC' || body.id === 'PIC') && !body.unsync) {
+    } else if ((body.id === 'APIC' || body.id === 'PIC') && !body.unsync && !wholeTag) {
+      // (An unsynchronised picture is not in the file as one piece that could be read later.)
       const pic = await readPictureFrame(reader, body);
       // Prefer the front cover; otherwise keep the first picture found.
       if (pic && (out.picture === null || (pic.type === 3 && pictureType !== 3))) {
@@ -65,6 +74,12 @@ async function readFrames(reader, major, tagFlags, tagEnd, out) {
       }
     }
   }
+}
+
+/** A reader over the tag at the start of the file, up to `tagEnd`, with unsynchronisation undone after its header. */
+async function synchronisedTag(reader, tagEnd) {
+  const tag = removeUnsync(await reader.read(0, tagEnd)); // the tag header itself never holds FF 00
+  return { size: tag.length, read: async (offset, length) => tag.subarray(offset, offset + length) };
 }
 
 /** Where the first frame starts: after the tag header and any extended header. Null when the tag is cut short. */
@@ -199,13 +214,23 @@ function parsePictureHeader(d, isV22) {
   return { type, mime, headerLength: p };
 }
 
-/** "(17)", "17" and "(17)Rock" are all ways ID3 spells a genre. */
+/**
+ * The genres one ID3 value names: "17", "(17)", several as "(51)(39)", and any
+ * of these with text that refines them, "(4)Eurodisco" (often just the name
+ * again, "(17)Rock"). A number that is no known genre is left out if the value
+ * says anything else.
+ */
 function resolveGenre(value) {
   const numeric = /^\(?(\d{1,3})\)?$/.exec(value);
   if (numeric) return [ID3_GENRES[Number(numeric[1])] ?? value];
-  const prefixed = /^\((\d{1,3})\)(.+)$/.exec(value);
-  if (prefixed) return [prefixed[2].trim()];
-  return [value];
+  const [numbers] = /^(?:\(\d{1,3}\)\s*)*/.exec(value);
+  if (!numbers) return [value];
+  const names = [...numbers.matchAll(/\d+/g)].map(([n]) => ID3_GENRES[Number(n)]);
+  names.push(value.slice(numbers.length).trim());
+  /** @type {Map<string, string>} */
+  const genres = new Map();
+  for (const name of names) if (name && !genres.has(name.toLowerCase())) genres.set(name.toLowerCase(), name);
+  return genres.size ? [...genres.values()] : [value];
 }
 
 async function readId3v1(reader, tags) {
