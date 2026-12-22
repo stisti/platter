@@ -1696,3 +1696,25 @@ test('seek bar: pressing it without moving it does not freeze it, and dragging i
     assert.ok(Math.abs(time - 1.125) < 0.05, `expected about three quarters of 1.5 s, got ${time}`);
   });
 });
+
+test('queue: Enter on a row plays it, on its Remove button removes it', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    await page.goto(albumUrl(app, 'pink floyd', 'animals'));
+    await page.locator('.track', { hasText: 'Pigs on the Wing 1' }).click();
+    await waitForState(page, 'playing');
+    await bar(page).getByRole('button', { name: 'Pause' }).click();
+    await waitForState(page, 'paused');
+    await bar(page).getByRole('button', { name: 'Queue' }).click();
+
+    await page.locator('.queue-row', { hasText: 'Dogs' }).getByRole('button', { name: 'Remove from queue' }).focus();
+    await page.keyboard.press('Enter');
+    await expectTexts(page, '.queue-row .queue-text > :first-child', ['Pigs on the Wing 1', 'Pigs (Three Different Ones)']);
+    const { title, state } = await playerState(page);
+    assert.deepEqual({ title, state }, { title: 'Pigs on the Wing 1', state: 'paused' });
+
+    await page.locator('.queue-row', { hasText: 'Three Different' }).focus();
+    await page.keyboard.press('Enter');
+    await waitForTitle(page, 'Pigs (Three Different Ones)');
+  });
+});

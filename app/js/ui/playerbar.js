@@ -279,7 +279,8 @@ export function mountQueuePanel(app, host) {
             tabIndex: 0,
             onClick: () => (i === player.queue.index ? app.togglePlay() : player.jump(i)),
             onKeydown: (event) => {
-              if (event.key === 'Enter') player.jump(i);
+              // Not when it is the row's Remove button that is pressed.
+              if (event.key === 'Enter' && event.target === event.currentTarget) player.jump(i);
             },
           },
           h(
