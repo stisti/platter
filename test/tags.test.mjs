@@ -156,6 +156,32 @@ test('mp3: reads ID3v2.4 (UTF-8, multiple values) and ID3v2.2', async () => {
   assert.deepEqual(m2.tags, { TITLE: ['Old'], ARTIST: ['Timer'], GENRE: ['Jazz'] });
 });
 
+test('mp3: every way ID3 spells genres by number', async () => {
+  const cases = {
+    '(51)(39)': ['Techno-Industrial', 'Noise'],
+    '(51) (39)': ['Techno-Industrial', 'Noise'],
+    '(17)': ['Rock'],
+    17: ['Rock'],
+    '(17)Rock': ['Rock'],
+    '(17)rock': ['Rock'],
+    '(4)Eurodisco': ['Disco', 'Eurodisco'],
+    '(51)(39)Clang': ['Techno-Industrial', 'Noise', 'Clang'],
+    '(17)(17)': ['Rock'],
+    '(255)(39)': ['Noise'],
+    '(255)Own': ['Own'],
+    '(255)': ['(255)'],
+    '(255)(254)': ['(255)(254)'],
+    'Rock (70s)': ['Rock (70s)'],
+    '(Not) a number': ['(Not) a number'],
+  };
+  for (const [text, expected] of Object.entries(cases)) {
+    for (const [version, id] of [[2, 'TCO'], [3, 'TCON'], [4, 'TCON']]) {
+      const meta = await parseMp3(reader(concat([buildId3v2({ version, frames: [{ id, text }] }), mpegFrame()])));
+      assert.deepEqual(meta.tags.GENRE, expected, `${text} in v2.${version}`);
+    }
+  }
+});
+
 test('mp3: reads an ID3v2.3 or v2.2 tag that is unsynchronised as a whole', async () => {
   const ids = { 2: ['TT2', 'TP1', 'TAL'], 3: ['TIT2', 'TPE1', 'TALB'] };
   for (const version of [2, 3]) {

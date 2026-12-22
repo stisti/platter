@@ -214,13 +214,23 @@ function parsePictureHeader(d, isV22) {
   return { type, mime, headerLength: p };
 }
 
-/** "(17)", "17" and "(17)Rock" are all ways ID3 spells a genre. */
+/**
+ * The genres one ID3 value names: "17", "(17)", several as "(51)(39)", and any
+ * of these with text that refines them, "(4)Eurodisco" (often just the name
+ * again, "(17)Rock"). A number that is no known genre is left out if the value
+ * says anything else.
+ */
 function resolveGenre(value) {
   const numeric = /^\(?(\d{1,3})\)?$/.exec(value);
   if (numeric) return [ID3_GENRES[Number(numeric[1])] ?? value];
-  const prefixed = /^\((\d{1,3})\)(.+)$/.exec(value);
-  if (prefixed) return [prefixed[2].trim()];
-  return [value];
+  const [numbers] = /^(?:\(\d{1,3}\)\s*)*/.exec(value);
+  if (!numbers) return [value];
+  const names = [...numbers.matchAll(/\d+/g)].map(([n]) => ID3_GENRES[Number(n)]);
+  names.push(value.slice(numbers.length).trim());
+  /** @type {Map<string, string>} */
+  const genres = new Map();
+  for (const name of names) if (name && !genres.has(name.toLowerCase())) genres.set(name.toLowerCase(), name);
+  return genres.size ? [...genres.values()] : [value];
 }
 
 async function readId3v1(reader, tags) {
