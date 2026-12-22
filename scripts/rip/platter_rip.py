@@ -504,6 +504,8 @@ class Reader:
         far = 0 if near > self.disc_end // 2 else self.disc_end - 2000
         far = max(0, min(far, self.disc_end - 1000))
         for lba in range(far, min(far + 1000, self.disc_end), CHUNK):
+            if self.out_of_time():
+                return  # nothing is read again after this
             try:
                 self.drive.read_cd(lba, min(CHUNK, self.disc_end - lba))
             except ScsiError:
@@ -523,6 +525,9 @@ class Reader:
         first, count, _skip = window
         chunk_bytes = CHUNK * SECTOR
         n_chunks = -(-count // CHUNK)
+        if not self.out_of_time():
+            # A short track may still be in the drive's cache, which would only repeat the first read.
+            self.flush_cache(first + count // 2)
         if self.out_of_time():
             log('    out of time for this track (damaged disc?); not reading it again')
             return Verified(raw, 0, n_chunks, True)

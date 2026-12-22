@@ -311,7 +311,7 @@ class TestDamagedDisc:
         drive = DamagedDrive(6000, 260, 780, clock, noisy_reads=2)
         _, v = verify(drive, patience=0)
         assert (v.differing, v.uncertain, v.gave_up) == (20, 0, False)
-        assert drive.flushes() == 2
+        assert drive.flushes() == 1 + 2  # one before the second read
         start, end = TWO_TRACKS.span(0)
         assert v.raw == FakeDrive(6000).read_cd(start, end - start)
 
@@ -330,7 +330,7 @@ class TestDamagedDisc:
         drive = DamagedDrive(6000, 0, 3000, clock, cost=0.2)
         _, v = verify(drive, patience=0)
         assert not v.gave_up
-        assert drive.flushes() == pr.REREAD_ROUNDS
+        assert drive.flushes() == 1 + pr.REREAD_ROUNDS
 
     def test_unsettled_chunk_keeps_the_first_read_on_a_tie(self, clock, logs):
         drive = DamagedDrive(6000, 26, 52, clock)  # one chunk, always noisy
@@ -366,6 +366,40 @@ class TestDamagedDisc:
         assert reader.unreadable == 1
         assert len(drive.calls) == pr.CHUNK_ATTEMPTS + 26
         assert data[: 4 * pr.SECTOR] == FakeDrive(6000).read_cd(26, 4)
+
+
+class CachingDrive(FakeDrive):
+    """FakeDrive that answers from its cache of the last 900 sectors (2 MB) when it can,
+    and misreads sector `bad` the first time it takes it from the disc."""
+
+    def __init__(self, sectors, bad):
+        super().__init__(sectors)
+        self.bad = bad
+        self.cache = {}
+
+    def read_cd(self, lba, count):
+        wanted = range(lba, lba + count)
+        if not all(s in self.cache for s in wanted):
+            for s in wanted:
+                self.cache.pop(s, None)
+                self.cache[s] = super().read_cd(s, 1)
+            if self.bad in wanted:
+                self.cache[self.bad] = b'\x55' * pr.SECTOR
+                self.bad = None
+            for s in list(self.cache)[:-900]:
+                del self.cache[s]
+        return b''.join(self.cache[s] for s in wanted)
+
+
+@pytest.mark.parametrize('track', [0, 1, 2])
+def test_a_misread_of_a_short_track_is_not_confirmed_by_the_drive_cache(track, logs):
+    toc = pr.Toc([(1, 0), (2, 400), (3, 5600)], 6000)  # 5 s, 69 s, 5 s
+    start, end = toc.span(track)
+    reader = pr.Reader(CachingDrive(6000, bad=start + 10), toc, 0, patience=0)
+    raw, window = reader.read_track(track)
+    v = reader.verify_track(track, raw, window, logs.append)
+    assert (v.differing, v.uncertain) == (1, 0)
+    assert v.raw == FakeDrive(6000).read_cd(start, end - start)
 
 
 def http_error(code, retry_after=None):
