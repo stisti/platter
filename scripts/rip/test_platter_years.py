@@ -553,3 +553,50 @@ class TestApply:
         assert 'MUSICBRAINZ_RELEASEGROUPID' not in mutagen.flac.FLAC(live)
         assert 'ORIGINALDATE' not in mutagen.flac.FLAC(other)
         assert any('still say "check"' in line for line in out)
+
+
+class TestLookupAgain:
+    """Lookup says to run it again after errors: that must not cost the user's edits."""
+
+    @pytest.fixture
+    def look(self, tmp_path, monkeypatch):
+        """Runs lookup on albums A, B and C, MusicBrainz finding `found` (title -> Match)."""
+        plan = tmp_path / 'plan.tsv'
+        monkeypatch.setattr(py, 'scan', lambda *args: [info(f'{t}.flac', t) for t in 'ABC'])
+
+        def look(**found):
+            monkeypatch.setattr(py, 'lookup', lambda album, *args: found[album.title])
+            args = argparse.Namespace(plan=str(plan), dest=str(tmp_path), refresh=False)
+            py.cmd_lookup(args, lambda msg: None)
+            return self.rows(plan)
+
+        look.plan = plan
+        return look
+
+    @staticmethod
+    def rows(plan):
+        return {r['album']: (r['apply'], r['original_date'], r['release_group']) for r in py.read_plan(plan)}
+
+    @staticmethod
+    def edit(plan, **changes):
+        rows = py.read_plan(plan)
+        for r in rows:
+            r.update(changes.get(r['album'], {}))
+        py.write_plan(plan, rows)
+
+    def test_edited_rows_are_kept_and_the_others_are_new(self, look):
+        check = py.Match('search', 'check', '1984', 'g')
+        look(A=check, B=check, C=py.Match('error', 'no'))
+        self.edit(look.plan, A={'apply': 'Yes', 'original_date': '1983', 'release_group': ''})
+        newer = py.Match('discid', 'yes', '1990', 'h')
+        expected = {'A': ('yes', '1983', ''), 'B': ('yes', '1990', 'h'), 'C': ('yes', '1990', 'h')}
+        assert look(A=check, B=newer, C=newer) == expected
+        assert look(A=check, B=newer, C=newer) == expected, 'and kept the time after that'
+
+    def test_a_plan_from_before_the_untouched_copy_is_kept_but_for_its_errors(self, look):
+        check = py.Match('search', 'check', '1984', 'g')
+        look(A=check, B=check, C=py.Match('error', 'no'))
+        self.edit(look.plan, A={'apply': 'no'})
+        os.remove(py.untouched_plan(look.plan))
+        found = look(A=check, B=check, C=py.Match('discid', 'yes', '1990', 'h'))
+        assert found == {'A': ('no', '1984', 'g'), 'B': ('check', '1984', 'g'), 'C': ('yes', '1990', 'h')}

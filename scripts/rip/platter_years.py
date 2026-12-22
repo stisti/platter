@@ -643,6 +643,41 @@ def read_plan(path):
     return rows
 
 
+# What the user may change in a row.
+EDITABLE = ('apply', 'original_date', 'release_group')
+
+
+def untouched_plan(path):
+    """Where lookup keeps the plan as it wrote it, to tell later which rows the user edited."""
+    return f'{path}.as-written'
+
+
+def plan_edits(path):
+    """The rows of the plan at `path` that the user edited: {album key: {column: value}}.
+
+    Without the untouched copy next to it nobody can tell, so then every row
+    counts as edited but those of failed lookups that were left as they were.
+    """
+    if not os.path.exists(path):
+        return {}
+
+    def by_album(p):
+        return {album_key(r['album_artist'], r['album']): r for r in read_plan(p)}
+
+    rows = by_album(path)
+    written = by_album(untouched_plan(path)) if os.path.exists(untouched_plan(path)) else None
+    edits = {}
+    for key, row in rows.items():
+        values = {k: row[k].lower() if k == 'apply' else row[k] for k in EDITABLE}
+        if written is None:
+            edited = row.get('method') != 'error' or values['apply'] != 'no'
+        else:
+            edited = key not in written or any(values[k] != written[key][k] for k in EDITABLE)
+        if edited:
+            edits[key] = values
+    return edits
+
+
 DATE_FORMAT = re.compile(r'^\d{4}(-\d{2}(-\d{2})?)?$')
 MBID_FORMAT = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
@@ -814,6 +849,7 @@ def remove_leftovers(root, log):
 
 
 def cmd_lookup(args, log):
+    edits = plan_edits(args.plan)  # first: a plan that cannot be read should not cost a whole lookup
     log(f'Reading tags in {args.dest} …')
     infos = scan(args.dest, log)
     albums = group_albums(infos)
@@ -849,13 +885,21 @@ def cmd_lookup(args, log):
             log(f'  {n}/{len(todo)}')
     order = {'check': 0, 'yes': 1, 'no': 2, 'same': 3}
     errors = sum(1 for r in rows if r['method'] == 'error')
-    rows.sort(key=lambda r: (order[r['apply']], fold(r['album_artist']), fold(r['album'])))
+    write_plan(untouched_plan(args.plan), rows)
+    kept = 0
+    for row in rows:
+        edit = edits.get(album_key(row['album_artist'], row['album']))
+        if edit:
+            row.update(edit)
+            kept += 1
+    # A value of "apply" the user mistyped comes first, to be seen.
+    rows.sort(key=lambda r: (order.get(r['apply'], -1), fold(r['album_artist']), fold(r['album'])))
     write_plan(args.plan, rows)
 
     count = collections.Counter(r['apply'] for r in rows)
     methods = collections.Counter(r['method'] for r in rows)
     log('')
-    log(f'Plan written to {args.plan}')
+    log(f'Plan written to {args.plan}' + (f'; kept your edits of {kept} row(s) of the last one' if kept else ''))
     log(
         f'  yes: {count["yes"]}   check: {count["check"]}   no: {count["no"]}   '
         f'same (year already right): {count["same"]}'

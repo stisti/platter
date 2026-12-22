@@ -381,7 +381,7 @@ npm run years -- apply               # write the rows marked "yes"
   say `yes`. Albums without it (iTunes files) are searched by album artist
   and title; those rows say `check`, with the candidates in the `note`
   column, and are only written once you change them to `yes`. You can also
-  type a date yourself.
+  type a date yourself. Running lookup again keeps the rows you edited.
 - **Apply** adds `ORIGINALDATE` and `MUSICBRAINZ_RELEASEGROUPID` (iTunes
   files: the same as `----:com.apple.iTunes:` items, as MusicBrainz Picard
   writes them). Existing tags are never changed, and files that already have
