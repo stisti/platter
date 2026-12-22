@@ -1320,6 +1320,35 @@ def learn_offset(config, model, disc, matches):
     return best, True
 
 
+def drive_offset(args, config, model, reader, pressings, log):
+    """The read offset to rip with: --offset, the remembered one, or what this disc tells."""
+    offsets = config.get('offsets', {})
+    offset = args.offset
+    if offset is None and (args.find_offset or model not in offsets):
+        matches = detect_offsets(reader, reader.toc, pressings, log)
+        offset, certain = learn_offset(config, model, reader.toc.musicbrainz_id(), matches)
+        if matches:
+            save_config(config)
+        if certain:
+            log(f'Read offset of this drive: {offset:+d} samples (remembered in {CONFIG_PATH})')
+        elif offset is not None and (matches or not args.find_offset):
+            log(
+                f'Read offset of this drive: probably {offset:+d} samples. It is remembered once another '
+                'disc (another album) agrees.'
+            )
+        elif args.find_offset:
+            raise SystemExit(
+                'Could not find the offset with this disc (it needs a disc with at '
+                'least 3 tracks that AccurateRip knows). Try another disc.'
+            )
+        else:
+            log(
+                'Read offset unknown (this disc cannot tell it); ripping with 0. '
+                'Run with --find-offset on another disc to set it.'
+            )
+    return offsets.get(model, 0) if offset is None else offset
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Rip an audio CD to FLAC for Platter.')
     ap.add_argument(
@@ -1410,6 +1439,11 @@ def main(argv=None):
         else 'AccurateRip: this disc is not in the database'
     )
 
+    reader = Reader(drive, toc, 0, patience=args.patience)
+    if args.find_offset:  # this needs AccurateRip only, not to know what album it is
+        log(f'Read offset: {drive_offset(args, config, model, reader, pressings, log):+d}')
+        return 0
+
     hello = gnudb_hello(config)
     releases = find_releases(
         toc,
@@ -1469,35 +1503,8 @@ def main(argv=None):
         log(f'Then backed up with: {shlex.join(backup_cmd)}')
 
     # ---- read offset
-    offsets = config.get('offsets', {})
-    reader = Reader(drive, toc, 0, patience=args.patience)
-    offset = args.offset
-    if offset is None and (args.find_offset or model not in offsets):
-        matches = detect_offsets(reader, toc, pressings, log)
-        offset, certain = learn_offset(config, model, toc.musicbrainz_id(), matches)
-        if matches:
-            save_config(config)
-        if certain:
-            log(f'Read offset of this drive: {offset:+d} samples (remembered in {CONFIG_PATH})')
-        elif offset is not None and (matches or not args.find_offset):
-            log(
-                f'Read offset of this drive: probably {offset:+d} samples. It is remembered once another '
-                'disc (another album) agrees.'
-            )
-        elif args.find_offset:
-            raise SystemExit(
-                'Could not find the offset with this disc (it needs a disc with at '
-                'least 3 tracks that AccurateRip knows). Try another disc.'
-            )
-        else:
-            log(
-                'Read offset unknown (this disc cannot tell it); ripping with 0. '
-                'Run with --find-offset on another disc to set it.'
-            )
-    if offset is None:
-        offset = offsets.get(model, 0)
-    reader.offset = offset
-    if args.find_offset or args.info:
+    offset = reader.offset = drive_offset(args, config, model, reader, pressings, log)
+    if args.info:
         log(f'Read offset: {offset:+d}')
         return 0
 

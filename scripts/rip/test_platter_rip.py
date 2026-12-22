@@ -1010,3 +1010,20 @@ class TestReadOffset:
             monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc, found=pressings: found)
             assert pr.main(['--info']) == 0
         assert pr.load_config() == {'backup_command': 'x', 'offsets': {'Fake Drive': 6}, 'offset_matches': {}}
+
+    def test_find_offset_does_not_ask_what_album_it_is(self, monkeypatch, insert, capsys):
+        def lookup(*args, **kwargs):
+            raise SystemExit('Not ripping: MusicBrainz is unavailable')
+
+        toc, confidences = self.ALBUM_2
+        insert(toc)
+        pressings = pressings_at(toc, confidences)
+        monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc: pressings)
+        monkeypatch.setattr(pr, 'find_releases', lookup)
+        assert pr.main(['--find-offset']) == 0
+        assert 'Read offset: -24' in capsys.readouterr().out
+
+    def test_find_offset_with_a_disc_that_cannot_tell(self, insert):
+        insert(THREE_TRACKS)
+        with pytest.raises(SystemExit, match='Could not find the offset'):
+            pr.main(['--find-offset'])
