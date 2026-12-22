@@ -695,3 +695,17 @@ class TestConfig:
         with pytest.raises(SystemExit, match='Cannot read'):
             pr.main(['--info'])
         assert config_file.read_text() == text
+
+
+class TestCover:
+    @pytest.mark.parametrize(
+        'problem',
+        [urllib.error.URLError('no route'), TimeoutError('timed out'), ConnectionResetError(), http_error(503)],
+    )
+    def test_a_cover_that_cannot_be_fetched_is_left_out(self, monkeypatch, problem):
+        monkeypatch.setattr(pr, 'http_get', answers(problem))
+        assert pr.fetch_cover('r') is None
+
+    def test_a_smaller_cover_when_the_large_one_is_missing(self, monkeypatch):
+        monkeypatch.setattr(pr, 'http_get', answers(http_error(404), b'img'))
+        assert pr.fetch_cover('r') == b'img'

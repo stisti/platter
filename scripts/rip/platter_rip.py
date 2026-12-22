@@ -1007,7 +1007,7 @@ def fetch_cover(release_id):
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 return None
-        except urllib.error.URLError:
+        except OSError:  # URLError, but also a plain TimeoutError while waiting for the answer
             return None
     return None
 
