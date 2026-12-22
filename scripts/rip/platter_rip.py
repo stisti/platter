@@ -308,13 +308,18 @@ class Toc:
 
 
 def parse_toc(data):
-    """READ TOC format 0 (LBA addresses) -> Toc."""
+    """READ TOC format 0 (LBA addresses) -> Toc.
+
+    The lead-out (0xAA) is the last entry; some USB adapters pad the answer after it.
+    """
     entries = []
     for off in range(4, len(data) - 7, 8):
         control = data[off + 1] & 0x0F
         number = data[off + 2]
         lba = struct.unpack('>i', data[off + 4 : off + 8])[0]
         entries.append((number, control, lba))
+        if number == 0xAA:
+            break
     leadout = next(lba for n, _, lba in entries if n == 0xAA)
     tracks = [(n, lba) for n, c, lba in entries if n != 0xAA and not c & 0x04]
     data_tracks = [(n, lba) for n, c, lba in entries if n != 0xAA and c & 0x04]

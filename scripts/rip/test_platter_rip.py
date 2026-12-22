@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 import platter_rip as pr
+from conftest import KITARO_TOC
 from helpers import Clock, FakeDrive, reference_checksums
 from strategies import read_toc_response
 
@@ -42,6 +43,10 @@ class TestToc:
         id1, _id2, cddb = kitaro.accuraterip_ids()
         assert id1 == sum(lba for _, lba in kitaro.tracks) + 192483
         assert cddb & 0xFF == 9
+
+    def test_padding_after_the_lead_out_is_not_tracks(self, kitaro):
+        toc = pr.parse_toc(KITARO_TOC.ljust(804, b'\0'))
+        assert (toc.tracks, toc.leadout) == (kitaro.tracks, kitaro.leadout)
 
     def test_enhanced_cd(self):
         # Audio tracks 1-2, data track 3 in a second session.

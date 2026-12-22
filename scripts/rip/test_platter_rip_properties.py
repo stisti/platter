@@ -27,10 +27,10 @@ u32 = st.integers(0, 2**32 - 1)
 
 
 class TestTocProperties:
-    @given(discs())
-    def test_parse_toc_finds_the_audio_tracks_and_where_the_audio_ends(self, disc):
+    @given(discs(), st.binary(max_size=40) | st.integers(0, 90).map(lambda n: bytes(8 * n)))
+    def test_parse_toc_finds_the_audio_tracks_and_where_the_audio_ends(self, disc, padding):
         entries, expected = disc
-        toc = pr.parse_toc(read_toc_response(entries))
+        toc = pr.parse_toc(read_toc_response(entries) + padding)
         assert toc.tracks == expected.tracks
         assert toc.leadout == expected.leadout
         assert toc.preemphasis == expected.preemphasis
