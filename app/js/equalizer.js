@@ -18,9 +18,11 @@
 // - Browsers only let a page start sound after the user has clicked or typed
 //   on it. An AudioContext made before that starts "suspended", and so does
 //   one the system stopped (sleep, audio device changes). The player calls
-//   wake() before every play. If the context still isn't running while music
-//   plays, the elements would play silently with the progress bar moving, so
-//   the 'silent' event tells the player to pause and say so instead.
+//   wake() before every play, except when it swaps elements at the end of a
+//   song (the context is already running then). If the context still isn't
+//   running while music plays, the elements would play silently with the
+//   progress bar moving, so the 'silent' event tells the player to pause and
+//   say so instead.
 // - set() fires 'change'; the panel, the player bar and the saved
 //   preferences follow it.
 // - When nothing has played for a while the context is suspended, so that an
@@ -86,9 +88,10 @@ export class Equalizer extends EventTarget {
   }
 
   /**
-   * Called before every play: builds the chain if the equalizer is on, and
-   * makes sure the context runs. Resolves when it does, or after a short wait
-   * (a context the browser won't start yet never resolves its resume()).
+   * Called before every play but the swap at the end of a song: builds the
+   * chain if the equalizer is on, and makes sure the context runs. Resolves
+   * when it does, or after a short wait (a context the browser won't start yet
+   * never resolves its resume()).
    */
   async wake() {
     clearTimeout(this._idleTimer);
