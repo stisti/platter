@@ -841,7 +841,7 @@ test('version: shown in the sidebar; a newly published one offers a reload', { s
     // "Publish" a new version. (context.route, not page.route: requests from
     // a page that a service worker controls bypass page.route.)
     const context = page.context();
-    const publish = (v) => context.route('**/js/version.js', (route) => route.fulfill({ contentType: 'text/javascript', body: `export const VERSION = '${v}';\n` }));
+    const publish = (v) => context.route('**/js/version.js*', (route) => route.fulfill({ contentType: 'text/javascript', body: `export const VERSION = '${v}';\n` }));
     await publish('99.0.0');
     await page.evaluate(() => window.platter.checkForUpdate());
     const banner = page.locator('#update-banner .banner');
@@ -862,7 +862,7 @@ test('version: shown in the sidebar; a newly published one offers a reload', { s
     await banner.getByRole('button', { name: 'Not now' }).click();
     await page.evaluate(() => window.platter.checkForUpdate());
     assert.equal(await banner.count(), 0);
-    await context.unroute('**/js/version.js');
+    await context.unroute('**/js/version.js*');
   });
 });
 
@@ -1807,5 +1807,53 @@ test("smart playlists: deleting one while its query is being edited gives the Qu
     await page.getByRole('button', { name: 'Stop editing the playlist' }).click();
     await expectCount(page, '.query-editing', 0);
     assert.equal(await editor.inputValue(), own);
+  });
+});
+
+test('a release that arrives only in part is not used: the app starts whole from its saved copy, offline too', { skip }, async () => {
+  await withApp(async (app) => {
+    const { page, context } = app;
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    const source = (path) => readFile(new URL(`../../app/${path}`, import.meta.url), 'utf8');
+    const serve = (path, body) => context.route(`**/${path}`, (route) => route.fulfill({ contentType: path.endsWith('.json') ? 'application/json' : 'text/javascript', body }));
+    const release = () => page.evaluate(() => window.release ?? null);
+
+    // The next release: main.js needs a new export of views.js, and a new file.
+    await serve('js/main.js', `import { release } from './ui/views.js';\nimport { extra } from './extra.js';\nwindow.release = release + extra;\n${await source('js/main.js')}`);
+    await serve('js/extra.js', "export const extra = ' and more';\n");
+    await serve('assets.json', JSON.stringify([...JSON.parse(await source('assets.json')), 'js/extra.js']));
+    // The network goes away before views.js has arrived.
+    await context.route('**/js/ui/views.js', (route) => route.abort());
+    await reloadApp(app);
+    assert.equal(await release(), null, 'the version there was');
+    await waitForLibrary(page, SAMPLE_TRACKS);
+
+    // Offline altogether, from the same copy.
+    await context.route('**/*', (route) => route.abort());
+    await reloadApp(app);
+    assert.equal(await release(), null);
+    await waitForLibrary(page, SAMPLE_TRACKS);
+
+    // The network is back: the release is used, and then works offline, its new file included.
+    await context.unroute('**/*');
+    await context.unroute('**/js/ui/views.js');
+    await serve('js/ui/views.js', `export const release = 'new';\n${await source('js/ui/views.js')}`);
+    await reloadApp(app);
+    assert.equal(await release(), 'new and more');
+    await context.route('**/*', (route) => route.abort());
+    await reloadApp(app);
+    assert.equal(await release(), 'new and more');
+
+    // A network that never answers is not waited for: the saved copy again.
+    await context.unroute('**/*');
+    await context.route('**/js/ui/views.js', () => {});
+    await reloadApp(app);
+    assert.equal(await release(), 'new and more');
+
+    // Old copies do not pile up: the current one, at most the one before it, and the one being fetched.
+    const copies = await page.evaluate(async () => (await caches.keys()).filter((name) => name.startsWith('platter-app-')).length);
+    assert.ok(copies >= 1 && copies <= 3, `${copies} copies`);
+    app.problems.splice(0, Infinity, ...app.problems.filter((p) => !/Failed to load resource|ERR_FAILED/.test(p)));
   });
 });

@@ -60,11 +60,11 @@ Keep new library/tag logic in the pure modules so it stays testable in Node. Tes
 
 **Equalizer** (`eq.js`, `equalizer.js`, `ui/eqpanel.js`, `player.equalizer`). Nothing touches Web Audio until the equalizer is first switched on; then both `<audio>` elements are routed through one chain for the life of the page (a media element can't be unrouted), and "off" sets every gain to 0 dB. Every play path in `player.js` must `await this.equalizer.wake()` before `el.play()`: an `AudioContext` that isn't running plays the elements silently, and the `silent` event pauses with the "blocked" toast. Volume/mute stay on the elements (they still apply through Web Audio). `responseDb()` uses the Web Audio spec's peaking-filter formulas; the e2e test checks it against `getFrequencyResponse()` and measures real output levels of the 440 Hz test tone through an `AnalyserNode` on `equalizer.output`.
 
-**Offline + updates.** `app/sw.js` is network-first with a cached fallback. `update.js` polls the published `js/version.js` (with `cache: 'no-store'`) to offer a reload banner in long-open windows.
+**Offline + updates.** `app/sw.js` fetches the whole app into a new cache each time a window opens (the files listed in the published `app/assets.json`) and serves the window from it once it is complete, otherwise from the previous complete copy: never a mix of versions, so never cache or fall back file by file. A window keeps the copy it was opened with. `update.js` polls the published `js/version.js` (as `version.js?published`, which `sw.js` leaves alone) to offer a reload banner in long-open windows.
 
 ## Invariants enforced by tests
 
-- Adding or removing any file under `app/` → update the `ASSETS` list in `app/sw.js` (`test/assets.test.mjs`).
+- Adding or removing any file under `app/` → update the list in `app/assets.json` (`test/assets.test.mjs`).
 - The CSP in `index.html` needs `'wasm-unsafe-eval'` for SQLite; without it the Query e2e tests fail.
 - `VERSION` in `app/js/version.js` must equal `package.json` `version` (`test/version.test.mjs`). Never edit it by hand; use `npm version patch|minor|major`, which syncs both via `scripts/sync-version.mjs`. `.npmrc` disables npm's auto commit/tag.
 

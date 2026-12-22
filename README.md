@@ -459,7 +459,8 @@ as-is. The one runtime dependency, SQLite for the Query page, is vendored
 
 ```
 app/
-  index.html, manifest.webmanifest, sw.js   page shell, install manifest, offline copy
+  index.html, manifest.webmanifest   page shell, install manifest
+  sw.js, assets.json            the offline copy, and the list of files in it
   css/app.css
   js/
     flac.js, mp4.js, id3.js, bytes.js   tag readers (FLAC, M4A, MP3)
@@ -541,8 +542,8 @@ simulate the drive with a folder in the browser's private file system, which
 provides the same kind of folder handle Chrome gives for a real drive —
 including the way it fails when the folder disappears.
 
-When adding or removing a file under `app/`, update the `ASSETS` list in
-`app/sw.js` (a test checks this).
+When adding or removing a file under `app/`, update the list in
+`app/assets.json` (a test checks this).
 
 ### Type checking
 

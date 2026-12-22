@@ -1,13 +1,12 @@
 // Notices when a newer Platter has been published while this one is running.
 //
-// The service worker always loads the latest files when a window opens, so
-// only a window that stays open can fall behind. Every so often (and when the
+// The service worker loads the latest files when a window opens (if it can get
+// them all), so mostly a window that stays open falls behind. Every so often (and when the
 // window comes back into view, or the network comes back) this fetches the
 // published js/version.js and compares it with the version that is running.
 //
-// The request uses cache: 'no-store', which the service worker leaves alone:
-// it must not be answered from the saved copy, and must not put a newer
-// version.js into the saved copy next to older versions of the other files.
+// The request says ?published, which the service worker leaves alone: it must
+// not be answered from the saved copy.
 
 import { VERSION } from './version.js';
 
@@ -16,7 +15,7 @@ const PERIOD = 60 * 60 * 1000; // while the window just stays open
 
 /** The version currently published, or null if it can't be read. */
 export async function publishedVersion() {
-  const response = await fetch(new URL('version.js', import.meta.url), { cache: 'no-store' });
+  const response = await fetch(new URL('version.js?published', import.meta.url), { cache: 'no-store' });
   if (!response.ok) return null;
   return (await response.text()).match(/VERSION = '([^']+)'/)?.[1] ?? null;
 }
