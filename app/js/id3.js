@@ -47,16 +47,25 @@ export async function parseMp3(reader) {
 
 async function readFrames(reader, major, tagFlags, tagEnd, out) {
   const tagUnsync = (tagFlags & 0x80) !== 0;
+  // Up to v2.3 the whole tag is unsynchronised, frame headers included, and
+  // frame sizes count the bytes before that: undo it first, then read frames.
+  // (In v2.4 it is done per frame, with sizes counted after it.)
+  const wholeTag = tagUnsync && major < 4;
+  if (wholeTag) {
+    reader = await synchronisedTag(reader, tagEnd);
+    tagEnd = reader.size;
+  }
   let pos = await firstFramePos(reader, major, tagFlags);
   if (pos === null) return;
   let pictureType = -1;
 
   for (let frame; (frame = await readFrameHeader(reader, pos, major, tagEnd)); pos = frame.end) {
-    const body = frameBody(frame, major, tagUnsync);
+    const body = frameBody(frame, major, tagUnsync && !wholeTag);
     if (!body) continue;
     if (FRAME_MAP[body.id]) {
       await readTextFrame(reader, body, out.tags);
-    } else if ((body.id === 'APIC' || body.id === 'PIC') && !body.unsync) {
+    } else if ((body.id === 'APIC' || body.id === 'PIC') && !body.unsync && !wholeTag) {
+      // (An unsynchronised picture is not in the file as one piece that could be read later.)
       const pic = await readPictureFrame(reader, body);
       // Prefer the front cover; otherwise keep the first picture found.
       if (pic && (out.picture === null || (pic.type === 3 && pictureType !== 3))) {
@@ -65,6 +74,12 @@ async function readFrames(reader, major, tagFlags, tagEnd, out) {
       }
     }
   }
+}
+
+/** A reader over the tag at the start of the file, up to `tagEnd`, with unsynchronisation undone after its header. */
+async function synchronisedTag(reader, tagEnd) {
+  const tag = removeUnsync(await reader.read(0, tagEnd)); // the tag header itself never holds FF 00
+  return { size: tag.length, read: async (offset, length) => tag.subarray(offset, offset + length) };
 }
 
 /** Where the first frame starts: after the tag header and any extended header. Null when the tag is cut short. */

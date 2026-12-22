@@ -41,6 +41,10 @@ export function seedFiles() {
       }
     }
   }
+  for (const version of [2, 3]) {
+    const frames = version === 2 ? V22_FRAMES : FRAMES;
+    mp3.push(concat([buildId3v2({ version, frames, picture: { data: jpeg }, unsync: true }), mpegFrame(), new Uint8Array(2000)]));
+  }
   mp3.push(concat([mpegFrame(), new Uint8Array(500), buildId3v1({ title: 'T', artist: 'A', track: 4, genre: 17 })]));
 
   const flac = [

@@ -120,8 +120,9 @@ function encodeText(text, encoding) {
  * @param {2|3|4} [o.version]
  * @param {Array<{id: string, text?: string, encoding?: 0|1|3, raw?: Uint8Array}>} o.frames
  * @param {{mime?: string, type?: number, data: Uint8Array}} [o.picture]
+ * @param {boolean} [o.unsync] v2.2/v2.3 only: unsynchronise the whole tag, as some taggers do
  */
-export function buildId3v2({ version = 3, frames = [], picture = null, padding = 32 } = {}) {
+export function buildId3v2({ version = 3, frames = [], picture = null, padding = 32, unsync = false } = {}) {
   const parts = [];
   const frame = (id, body) => {
     if (version === 2) parts.push(enc.encode(id), new Uint8Array([(body.length >> 16) & 255, (body.length >> 8) & 255, body.length & 255]), body);
@@ -136,8 +137,19 @@ export function buildId3v2({ version = 3, frames = [], picture = null, padding =
     if (version === 2) frame('PIC', concat([new Uint8Array([0]), enc.encode(mime.includes('png') ? 'PNG' : 'JPG'), new Uint8Array([type, 0]), data]));
     else frame('APIC', concat([new Uint8Array([0]), enc.encode(mime), new Uint8Array([0, type, 0]), data]));
   }
-  const body = concat([...parts, new Uint8Array(padding)]);
-  return concat([enc.encode('ID3'), new Uint8Array([version, 0, 0]), syncsafe(body.length), body]);
+  let body = concat([...parts, new Uint8Array(padding)]);
+  if (unsync) body = unsynchronise(body);
+  return concat([enc.encode('ID3'), new Uint8Array([version, 0, unsync ? 0x80 : 0]), syncsafe(body.length), body]);
+}
+
+/** ID3 unsynchronisation: a 00 after every FF that could be read as an MPEG sync or as FF 00. */
+function unsynchronise(bytes) {
+  const out = [];
+  bytes.forEach((b, i) => {
+    out.push(b);
+    if (b === 0xff && (i + 1 === bytes.length || bytes[i + 1] >= 0xe0 || bytes[i + 1] === 0)) out.push(0);
+  });
+  return Uint8Array.from(out);
 }
 
 /** One MPEG-1 Layer III frame header (128 kbit/s, 44.1 kHz, stereo), optionally with a Xing header. */

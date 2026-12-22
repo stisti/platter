@@ -156,6 +156,20 @@ test('mp3: reads ID3v2.4 (UTF-8, multiple values) and ID3v2.2', async () => {
   assert.deepEqual(m2.tags, { TITLE: ['Old'], ARTIST: ['Timer'], GENRE: ['Jazz'] });
 });
 
+test('mp3: reads an ID3v2.3 or v2.2 tag that is unsynchronised as a whole', async () => {
+  const ids = { 2: ['TT2', 'TP1', 'TAL'], 3: ['TIT2', 'TPE1', 'TALB'] };
+  for (const version of [2, 3]) {
+    const frames = ids[version].map((id, i) => ({ id, text: ['Title', 'Ärtist', 'Album ÿ'][i], encoding: 1 }));
+    // A picture before the last frame: its bytes are skipped correctly, though it cannot be shown.
+    const picture = { id: version === 2 ? 'PIC' : 'APIC', raw: new Uint8Array(300).fill(0xff) };
+    const tag = buildId3v2({ version, frames: [...frames.slice(0, 2), picture, frames[2]], unsync: true });
+    const meta = await parseMp3(reader(concat([tag, mpegFrame({ xingFrames: 100 })])));
+    assert.deepEqual(meta.tags, { TITLE: ['Title'], ARTIST: ['Ärtist'], ALBUM: ['Album ÿ'] }, `v2.${version}`);
+    assert.equal(meta.picture, null);
+    assert.equal(meta.duration, (100 * 1152) / 44100, 'the audio is still found after the tag');
+  }
+});
+
 test('mp3: locates the attached picture', async () => {
   for (const version of [2, 3, 4]) {
     const tag = buildId3v2({ version, frames: [{ id: version === 2 ? 'TT2' : 'TIT2', text: 'x' }], picture: { mime: 'image/png', data: TINY_PNG } });

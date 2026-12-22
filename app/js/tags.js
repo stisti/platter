@@ -8,7 +8,7 @@ import { parseMp3 } from './id3.js';
 import { parseMp4 } from './mp4.js';
 
 /** Bump when parsing changes in a way that should make a rescan re-read every file. */
-export const TRACK_VERSION = 3;
+export const TRACK_VERSION = 4;
 
 export const AUDIO_EXTENSIONS = new Set(['flac', 'mp3', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'wav']);
 /** Copy-protected iTunes purchases (FairPlay). Recognised only so they can be counted and explained. */

@@ -64,14 +64,16 @@ test('MP3: ID3v2 text frames read back as written, in every version and text enc
     version: fc.constantFrom(3, 4),
     frames: fc.dictionary(fc.constantFrom(...Object.keys(FRAMES)), frameArb, { maxKeys: 4 }),
     picture: fc.option(pictureArb, { nil: null }),
-  });
-  await fc.assert(fc.asyncProperty(tagArb, async ({ version, frames, picture }) => {
-    const tag = buildId3v2({ version, frames: Object.entries(frames).map(([id, f]) => ({ id, ...f })), picture: picture && { ...picture, type: 3 } });
+    unsync: fc.boolean(),
+  }).map((t) => ({ ...t, unsync: t.unsync && t.version === 3 }));
+  await fc.assert(fc.asyncProperty(tagArb, async ({ version, frames, picture, unsync }) => {
+    const tag = buildId3v2({ version, unsync, frames: Object.entries(frames).map(([id, f]) => ({ id, ...f })), picture: picture && { ...picture, type: 3 } });
     const bytes = concat([tag, mpegFrame(), new Uint8Array(1000)]);
     const meta = await parseMp3(reader(bytes));
     const expected = Object.fromEntries(Object.entries(frames).map(([id, f]) => [FRAMES[id], [f.text.trim()]]));
     assert.deepEqual(meta.tags, expected);
-    assertPicture(bytes, meta.picture, picture);
+    // The picture of an unsynchronised tag is not in the file as it is, so none is reported.
+    assertPicture(bytes, meta.picture, unsync ? null : picture);
   }));
 });
 
