@@ -177,6 +177,7 @@ class TestNameProperties:
         assert safe
         assert pr._UNSAFE.search(safe) is None
         assert not safe.endswith('.'), 'Windows drops a trailing dot'
+        assert not safe.startswith('.'), 'Platter skips hidden files and folders'
         assert safe == safe.strip(), 'no blank at either end, not even an invisible one'
         assert len(safe.encode()) <= max(limit, 1)
 

@@ -112,6 +112,10 @@ class TestNaming:
             ('Trailing dots...', 'Trailing dots'),
             ('No-break space\xa0.', 'No-break space'),
             ('喜多郎', '喜多郎'),
+            ('...And Justice for All', 'And Justice for All'),
+            ('.38 Special', '38 Special'),
+            (' . .hidden', 'hidden'),
+            ('...', '_'),
         ],
     )
     def test_safe_name(self, name, safe):

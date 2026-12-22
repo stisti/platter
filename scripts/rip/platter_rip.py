@@ -1016,12 +1016,13 @@ def fetch_cover(release_id):
 # Files
 
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_UNTIDY_START = re.compile(r'^[\s.]+')  # a leading dot hides the file: Platter skips it
 _UNTIDY_END = re.compile(r'[\s.]+$')  # blanks of any kind (also U+00A0, U+3000) and dots
 
 
 def safe_name(name, limit=120):
     """A file/folder name that FAT/exFAT/NTFS and ChromeOS all accept."""
-    name = _UNSAFE.sub('_', name).lstrip()
+    name = _UNTIDY_START.sub('', _UNSAFE.sub('_', name))
     name = _UNTIDY_END.sub('', name) or '_'
     if len(name.encode()) > limit:
         name = _UNTIDY_END.sub('', name.encode()[:limit].decode(errors='ignore')) or '_'
