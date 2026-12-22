@@ -184,6 +184,25 @@ test('a single unreadable file is skipped; its previous record is kept', async (
   assert.deepEqual(result.removed, []);
 });
 
+test('a batch that cannot be saved ends the scan with that error, and is offered once more', async () => {
+  const root = fakeDirectory(Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`${i}.flac`, flac({ TITLE: String(i) })])));
+  const full = new DOMException('full', 'QuotaExceededError');
+  const saved = [];
+  let calls = 0;
+  await assert.rejects(
+    scan(root, new Map(), {
+      batchSize: 3,
+      concurrency: 1,
+      onBatch: async (records) => {
+        if (calls++ === 0) throw full;
+        saved.push(...records.map((r) => r.path));
+      },
+    }),
+    (err) => err === full,
+  );
+  assert.deepEqual(saved, ['0.flac', '1.flac', '2.flac'], 'what had been read is not lost if saving works again');
+});
+
 test('can be cancelled', async () => {
   const controller = new AbortController();
   const tree = {};

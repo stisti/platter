@@ -153,8 +153,16 @@ async function readFiles(files, { existing, readTrack, onProgress, onBatch, isAl
   let done = 0;
   let failure = null;
 
+  // Records that could not be saved go back in the batch: the last flush tries them again.
   const flush = async () => {
-    if (batch.length) await onBatch(batch.splice(0));
+    if (!batch.length) return;
+    const records = batch.splice(0);
+    try {
+      await onBatch(records);
+    } catch (err) {
+      batch.unshift(...records);
+      throw err;
+    }
   };
 
   const readOne = async ({ path, handle }) => {
@@ -174,13 +182,15 @@ async function readFiles(files, { existing, readTrack, onProgress, onBatch, isAl
       batch.push(record);
       if (previous) result.updated++;
       else result.added++;
-      if (batch.length >= batchSize) await flush();
     } catch (err) {
       await rethrowIfFatal(err, isAlive);
       // Unreadable file: keep what we knew about it rather than dropping it.
       if (previous) result.tracks.push(previous);
       result.skipped++;
+      return;
     }
+    // Outside the try: failing to save is not an unreadable file, it ends the scan.
+    if (batch.length >= batchSize && !failure) await flush();
   };
 
   const worker = async () => {
