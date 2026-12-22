@@ -37,6 +37,7 @@ import ctypes
 import fcntl
 import glob
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -609,8 +610,11 @@ _last_mb_request = 0.0
 
 def http_get(url, accept=None):
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, **({'Accept': accept} if accept else {})})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read()
+    except http.client.HTTPException as e:  # e.g. IncompleteRead: the connection was cut mid-answer
+        raise urllib.error.URLError(e) from e
 
 
 def musicbrainz(path, **params):

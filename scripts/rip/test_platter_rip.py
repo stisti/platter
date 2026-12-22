@@ -1,9 +1,11 @@
 """Tests for platter_rip's pure parts. Run: npm run test:rip"""
 
+import http.server
 import random
 import re
 import struct
 import sys
+import threading
 import urllib.error
 
 import numpy as np
@@ -916,3 +918,32 @@ class TestAccurateRipAnswer:
         monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc: pr.parse_accuraterip(data))
         assert pr.main(['--info', '--offset', '0']) == 0
         assert 'AccurateRip lookup failed' in capsys.readouterr().out
+
+
+class TestHttp:
+    @pytest.fixture
+    def cut_short(self, monkeypatch):
+        """URL of a server that closes the connection in the middle of its answer."""
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '100')
+                self.end_headers()
+                self.wfile.write(b'{"releases":')
+
+            def log_message(self, *args):
+                pass
+
+        monkeypatch.setenv('no_proxy', '*')
+        with http.server.HTTPServer(('127.0.0.1', 0), Handler) as server:
+            threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+            yield f'http://127.0.0.1:{server.server_port}/'
+            server.shutdown()
+
+    def test_an_answer_cut_short_is_a_network_error_and_retried(self, cut_short, sleeps, logs):
+        with pytest.raises(urllib.error.URLError):
+            pr.http_get(cut_short)
+        with pytest.raises(pr.Unavailable, match='IncompleteRead'):
+            pr._retrying('MusicBrainz', lambda: pr.http_get(cut_short), (5,), logs.append)
+        assert sleeps == [5]
