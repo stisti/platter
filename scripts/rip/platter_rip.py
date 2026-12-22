@@ -195,7 +195,10 @@ class Drive:
     def read_cd(self, lba, count):
         """`count` raw CD-DA sectors from `lba`, as bytes."""
         cdb = [0xBE, 0x04, *lba.to_bytes(4, 'big'), *count.to_bytes(3, 'big'), 0x10, 0, 0]
-        return self.command(cdb, count * SECTOR)
+        data = self.command(cdb, count * SECTOR)
+        if len(data) != count * SECTOR:  # would move all that follows
+            raise ScsiError(f'READ CD of {count} sector(s) at {lba} ({len(data)} bytes came back)')
+        return data
 
     def eject(self):
         try:

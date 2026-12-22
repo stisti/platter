@@ -391,6 +391,36 @@ class CachingDrive(FakeDrive):
         return b''.join(self.cache[s] for s in wanted)
 
 
+@pytest.fixture
+def drive_answering(monkeypatch):
+    """A real Drive whose commands are answered by the given function (cdb, length) -> bytes."""
+
+    def drive_answering(answer):
+        drive = pr.Drive('/dev/null')
+        monkeypatch.setattr(drive, 'command', answer)
+        return drive
+
+    return drive_answering
+
+
+@pytest.mark.usefixtures('sleeps')
+def test_a_read_that_comes_back_short_is_a_failed_read(drive_answering):
+    disc = FakeDrive(400)
+
+    def answer(cdb, length):
+        lba, count = int.from_bytes(cdb[2:6], 'big'), int.from_bytes(cdb[6:9], 'big')
+        data = disc.read_cd(lba, count)
+        return data[: -pr.SECTOR] if lba == 26 and count > 1 else data
+
+    drive = drive_answering(answer)
+    with pytest.raises(pr.ScsiError, match='came back'):
+        drive.read_cd(26, 26)
+    reader = pr.Reader(drive, THREE_TRACKS, 0)
+    raw, _ = reader.read_track(0)
+    assert raw == disc.read_cd(0, 100)  # read sector by sector instead, nothing moved
+    assert reader.unreadable == 0
+
+
 class MoodyDrive(FakeDrive):
     """FakeDrive whose sector 30 fails in some reads of the track, given as a string: 'x' fails,
     '.' reads. Its last mood lasts. Reads far away (cache flushes) don't count."""
