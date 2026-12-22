@@ -1110,7 +1110,8 @@ def install_album(staging, folder):
     A new album appears all at once: it is copied into a hidden folder next to
     it (Platter skips names starting with '.') that is renamed into place at
     the end. If the album folder already exists, the files are added to it,
-    each under a hidden name until its copy is verified. Never overwrites.
+    each under a hidden name until all are copied and verified. Never
+    overwrites, and a copy that fails leaves nothing behind.
     The staging folder goes only once the album is on the drive itself: the
     drive may be unplugged the moment this is done.
     """
@@ -1127,20 +1128,36 @@ def install_album(staging, folder):
         target = os.path.join(parent, f'.{base}.platter-rip')
         shutil.rmtree(target, ignore_errors=True)  # left by an interrupted copy
         os.makedirs(target)
-    for name in names:
-        src = os.path.join(staging, name)
-        tmp = os.path.join(target, f'.{name}.part')
-        shutil.copyfile(src, tmp)
-        _sync(tmp)
-        if _digest(tmp) != _digest(src):
-            os.remove(tmp)
-            raise SystemExit(
-                f'Copying {name} to {target} came out different; is the drive OK? The rip is kept in {staging}.'
-            )
-        os.replace(tmp, os.path.join(target, name))
-    _sync(target)
+
+    def hidden(name):
+        return os.path.join(target, f'.{name}.part')
+
+    placed = []
+    try:
+        for name in names:
+            src, tmp = os.path.join(staging, name), hidden(name)
+            shutil.copyfile(src, tmp)
+            _sync(tmp)
+            if _digest(tmp) != _digest(src):
+                raise SystemExit(
+                    f'Copying {name} to {target} came out different; is the drive OK? The rip is kept in {staging}.'
+                )
+        for name in names:
+            os.replace(hidden(name), os.path.join(target, name))
+            placed.append(name)
+        _sync(target)
+        if not exists:
+            os.rename(target, folder)
+    except BaseException:  # also Ctrl-C
+        # Leave nothing of it (if the drive is still there): a part of the album would block the next try.
+        if exists:
+            for path in [hidden(name) for name in names] + [os.path.join(target, name) for name in placed]:
+                with contextlib.suppress(OSError):
+                    os.remove(path)
+        else:
+            shutil.rmtree(target, ignore_errors=True)
+        raise
     if not exists:
-        os.rename(target, folder)
         _sync(parent)
         _sync(os.path.dirname(parent))  # the artist's folder may be new too
     shutil.rmtree(staging)

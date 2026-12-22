@@ -274,6 +274,36 @@ class TestInstallOnARemovableDrive:
         needed = [folder, *folder.iterdir()] + ([folder.parent, folder.parent.parent] if new_album else [])
         assert {p.stat().st_ino for p in needed} <= at_deletion[0]
 
+    @pytest.mark.parametrize('step', ['copyfile', 'replace'])
+    @pytest.mark.parametrize('new_album', [True, False])
+    def test_a_failed_copy_leaves_nothing_and_can_be_done_again(self, tmp_path, monkeypatch, new_album, step):
+        folder = tmp_path / 'Artist' / 'Album'
+        folder.parent.mkdir()
+        if not new_album:
+            folder.mkdir()
+            (folder / '1-01 A.flac').write_bytes(b'disc 1')
+        disc_1 = [] if new_album else ['1-01 A.flac']
+        staging = staged(tmp_path, {'2-01 B.flac': b'one', '2-02 C.flac': b'two'})
+        module = {'copyfile': pr.shutil, 'replace': pr.os}[step]
+        real = getattr(module, step)
+
+        def full_drive(src, dst):
+            if '2-02' in str(src):
+                if step == 'copyfile':
+                    pr.os.close(pr.os.open(dst, pr.os.O_CREAT | pr.os.O_WRONLY))  # it got as far as this
+                raise OSError(28, 'No space left on device')
+            return real(src, dst)
+
+        with monkeypatch.context() as m:
+            m.setattr(module, step, full_drive)
+            with pytest.raises(OSError, match='No space'):
+                pr.install_album(staging, folder)
+        assert listing(folder.parent) == ([] if new_album else ['Album'])
+        assert new_album or listing(folder) == disc_1
+        assert listing(staging) == ['2-01 B.flac', '2-02 C.flac'], 'the rip is kept'
+        pr.install_album(staging, folder)
+        assert listing(folder) == [*disc_1, '2-01 B.flac', '2-02 C.flac']
+
 
 class DamagedDrive(FakeDrive):
     """FakeDrive whose sectors in [bad_from, bad_to) read differently the first
