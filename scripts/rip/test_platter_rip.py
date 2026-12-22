@@ -952,3 +952,61 @@ class TestHttp:
         with pytest.raises(pr.Unavailable, match='IncompleteRead'):
             pr._retrying('MusicBrainz', lambda: pr.http_get(cut_short), (5,), logs.append)
         assert sleeps == [5]
+
+
+def pressings_at(toc, confidences):
+    """AccurateRip's pressings of a FakeDrive disc, for its middle track: {offset it matches at: confidence}."""
+    pressings = []
+    for offset, conf in confidences.items():
+        reader = pr.Reader(FakeDrive(toc.leadout), toc, offset)
+        raw, window = reader.read_track(1)
+        v1, _ = pr.accuraterip_checksums(reader.track_pcm(1, raw, window), False, False)
+        pressings.append([(0, 0), (conf, v1), (0, 0)])
+    return pressings
+
+
+class TestReadOffset:
+    """The user's drive is off by +6; the common pressing of the first album is cut 667 samples later."""
+
+    ALBUM_1 = THREE_TRACKS, {6: 10, 673: 200}
+    ALBUM_2 = pr.Toc([(1, 0), (2, 90), (3, 250)], 500), {-24: 80, 6: 50}
+
+    def test_every_pressing_that_matches_is_found(self, logs):
+        toc, confidences = self.ALBUM_1
+        reader = pr.Reader(FakeDrive(toc.leadout), toc, 0)
+        assert pr.detect_offsets(reader, toc, pressings_at(toc, confidences), logs.append) == confidences
+        assert pr.detect_offsets(reader, toc, [], logs.append) == {}
+
+    def test_one_disc_does_not_settle_it_however_popular_the_pressing(self):
+        config = {}
+        assert pr.learn_offset(config, 'D', 'disc 1', {6: 10, 673: 200}) == (673, False)
+        assert pr.learn_offset(config, 'D', 'disc 1', {6: 10, 673: 200}) == (673, False), 'the same disc again'
+        assert pr.learn_offset(config, 'D', 'disc 2', {}) == (673, False), 'a disc that cannot tell'
+        assert config['offsets'] == {}
+
+    def test_two_discs_that_agree_on_two_offsets_do_not_settle_it(self):
+        config = {}
+        pr.learn_offset(config, 'D', 'disc 1', {6: 10, 673: 200})
+        assert not pr.learn_offset(config, 'D', 'disc 2', {6: 10, 673: 200})[1]
+        assert pr.learn_offset(config, 'D', 'disc 3', {6: 1}) == (6, True)
+
+    def test_unknown_without_any_match(self):
+        assert pr.learn_offset({}, 'D', 'disc', {}) == (None, False)
+
+    def test_a_settled_offset_is_confirmed_or_outvoted(self):
+        config = {'offsets': {'D': 673}}
+        assert pr.learn_offset(config, 'D', 'disc 1', {673: 1, 6: 100}) == (673, True)
+        pr.learn_offset(config, 'D', 'disc 2', {6: 10})
+        assert config['offsets'] == {'D': 673}
+        assert pr.learn_offset(config, 'D', 'disc 3', {6: 10}) == (6, True)
+        assert config == {'offsets': {'D': 6}, 'offset_matches': {}}
+
+    def test_the_second_album_settles_it_and_other_settings_stay(self, monkeypatch, insert, config_file):
+        pr.save_config({'backup_command': 'x'})
+        for toc, confidences in (self.ALBUM_1, self.ALBUM_2):
+            assert 'offsets' not in pr.load_config() or pr.load_config()['offsets'] == {}
+            insert(toc)
+            pressings = pressings_at(toc, confidences)
+            monkeypatch.setattr(pr, 'fetch_accuraterip', lambda toc, found=pressings: found)
+            assert pr.main(['--info']) == 0
+        assert pr.load_config() == {'backup_command': 'x', 'offsets': {'Fake Drive': 6}, 'offset_matches': {}}

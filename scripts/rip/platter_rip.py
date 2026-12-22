@@ -32,6 +32,7 @@ next to this file:  uv run --project scripts/rip scripts/rip/platter_rip.py
 
 import argparse
 import base64
+import collections
 import contextlib
 import ctypes
 import fcntl
@@ -1258,10 +1259,15 @@ def fmt_time(sectors):
     return f'{s // 60}:{s % 60:02d}'
 
 
-def detect_offset(reader, toc, pressings, log, search=1500):
-    """Find the drive's read offset by matching a middle track against AccurateRip."""
+def detect_offsets(reader, toc, pressings, log, search=1500):
+    """{read offset the drive may have: rippers who agree}, by matching a middle track against AccurateRip.
+
+    Other pressings of the same album are cut a little shifted, so they match
+    at other offsets than the drive's own, and one disc cannot tell which
+    match is which: see learn_offset().
+    """
     if len(toc.tracks) < 3 or not pressings:
-        return None
+        return {}
     # The shortest middle track keeps the read small.
     i = min(range(1, len(toc.tracks) - 1), key=lambda k: toc.span(k)[1] - toc.span(k)[0])
     wanted = {p[i][1] for p in pressings if p[i][1]}
@@ -1273,16 +1279,45 @@ def detect_offset(reader, toc, pressings, log, search=1500):
     length = (end - start) * SAMPLES_PER_SECTOR
     base = margin * SAMPLES_PER_SECTOR
     found = find_offset_candidates(raw, base, length, wanted, search)
-    # Other pressings of the same album are cut a little shifted, so they
-    # match at other offsets too. The drive's own offset is the one where the
-    # most rippers agree (summed confidence over v1 and v2 checksums).
-    best, best_conf = None, 0
+    matches = {}
     for k in found:
         crcs = accuraterip_checksums(raw[base + k : base + k + length], False, False)
         conf = sum(p[i][0] for p in pressings if p[i][1] in crcs)
-        if conf > best_conf:
-            best, best_conf = k, conf
-    return best
+        if conf:
+            matches[k] = conf
+    return matches
+
+
+def learn_offset(config, model, disc, matches):
+    """The likeliest read offset of the drive now that `disc` (its ID) matched at `matches`.
+
+    Returns (offset or None, whether that is certain). The drive's own offset
+    is the one every disc matches at; how far another pressing is shifted
+    differs from album to album. So an offset is settled (kept in
+    config['offsets']) once more discs match there than anywhere else, and at
+    least two do. Until then the matches are kept in config['offset_matches'].
+    """
+    settled = config.setdefault('offsets', {})
+    waiting = config.setdefault('offset_matches', {})
+    if model in settled and settled[model] in matches:
+        waiting.pop(model, None)
+        return settled[model], True
+    seen = waiting.setdefault(model, {})
+    if matches:
+        seen[disc] = {str(k): conf for k, conf in matches.items()}  # JSON's keys are strings
+    votes = collections.defaultdict(lambda: (0, 0))  # offset -> (discs, rippers)
+    for found in seen.values():
+        for k, conf in found.items():
+            discs, rippers = votes[int(k)]
+            votes[int(k)] = (discs + 1, rippers + conf)
+    if not votes:
+        return None, False
+    best, *others = sorted(votes, key=votes.get, reverse=True)
+    if votes[best][0] < 2 or any(votes[k][0] == votes[best][0] for k in others):
+        return best, False
+    settled[model] = best
+    del waiting[model]
+    return best, True
 
 
 def main(argv=None):
@@ -1293,7 +1328,9 @@ def main(argv=None):
     ap.add_argument('--device', help='drive node, e.g. /dev/bsg/1:0:0:0 (default: the first CD drive)')
     ap.add_argument('--offset', type=int, help='drive read offset in samples (default: detect)')
     ap.add_argument(
-        '--find-offset', action='store_true', help='detect the drive read offset with this disc and remember it'
+        '--find-offset',
+        action='store_true',
+        help='detect the drive read offset with this disc (remembered once two albums agree)',
     )
     ap.add_argument('--release', help='which MusicBrainz release to use: number from the list, or its ID')
     ap.add_argument(
@@ -1432,16 +1469,21 @@ def main(argv=None):
         log(f'Then backed up with: {shlex.join(backup_cmd)}')
 
     # ---- read offset
-    offsets = config.setdefault('offsets', {})
+    offsets = config.get('offsets', {})
     reader = Reader(drive, toc, 0, patience=args.patience)
     offset = args.offset
     if offset is None and (args.find_offset or model not in offsets):
-        found = detect_offset(reader, toc, pressings, log)
-        if found is not None:
-            log(f'Read offset of this drive: {found:+d} samples (remembered in {CONFIG_PATH})')
-            offsets[model] = found
+        matches = detect_offsets(reader, toc, pressings, log)
+        offset, certain = learn_offset(config, model, toc.musicbrainz_id(), matches)
+        if matches:
             save_config(config)
-            offset = found
+        if certain:
+            log(f'Read offset of this drive: {offset:+d} samples (remembered in {CONFIG_PATH})')
+        elif offset is not None and (matches or not args.find_offset):
+            log(
+                f'Read offset of this drive: probably {offset:+d} samples. It is remembered once another '
+                'disc (another album) agrees.'
+            )
         elif args.find_offset:
             raise SystemExit(
                 'Could not find the offset with this disc (it needs a disc with at '

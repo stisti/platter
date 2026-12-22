@@ -264,8 +264,9 @@ What it does:
   and the script sends the drive raw `READ CD` commands through it. The first
   run per plug-in asks `sudo` to give you access to that node.
 - **Correct to the sample.** Audio is corrected for the drive's read offset,
-  which is detected from the first suitable disc (via AccurateRip) and stored
-  in `~/.config/platter-rip.json`. Each track is checked against
+  which is detected from the discs you rip (via AccurateRip) and stored in
+  `~/.config/platter-rip.json` once two albums agree on it: one album alone
+  may match at the offset of another pressing. Each track is checked against
   [AccurateRip](http://www.accuraterip.com/); a track AccurateRip cannot
   vouch for is read a second time and every chunk that differs is re-read
   until two reads agree. The summary says which tracks are accurate, which
