@@ -425,6 +425,8 @@ class Reader:
         self.offset = offset  # samples, AccurateRip convention
         self.disc_end = toc.leadout  # can't read past the audio lead-out
         self.unreadable = 0
+        self.failed = frozenset()  # sectors the last raw_sectors() could not read (zeros in their place)
+        self.first_failed = frozenset()  # the same for the track's first read
         self.patience = patience
         self.clock = clock
         self.deadline = None  # clock() value after which a track gives up
@@ -459,10 +461,12 @@ class Reader:
                     pass
             out += bytes(SECTOR)
             self.unreadable += 1
+            self.failed |= {s}
         return bytes(out)
 
     def raw_sectors(self, first, count, progress=None):
         """Raw sectors [first, first+count) with zeros outside the disc."""
+        self.failed = frozenset()
         out = bytearray()
         lead = max(0, -first)
         out += bytes(lead * SECTOR)
@@ -492,6 +496,7 @@ class Reader:
         start, end = self.toc.span(i)
         first, count, skip = self.track_window(start, end)
         raw = self.raw_sectors(first, count, progress)
+        self.first_failed = self.failed
         return raw, (first, count, skip)
 
     def track_pcm(self, i, raw, window):
@@ -516,9 +521,11 @@ class Reader:
 
         Re-reading goes in rounds: one cache flush, then every chunk not yet
         settled is read again in disc order. A chunk settles when a read
-        repeats one seen before. After REREAD_ROUNDS rounds, or when the
-        track's time is up, an unsettled chunk keeps its most frequent read
-        (the first read on a tie).
+        repeats one seen before, unless it lacks a sector that some other read
+        got: the zeros put in its place say nothing about the disc. After
+        REREAD_ROUNDS rounds, or when the track's time is up, an unsettled
+        chunk keeps the read that lacks the fewest sectors; among those the
+        most frequent, or else the first.
 
         Returns a Verified.
         """
@@ -533,10 +540,16 @@ class Reader:
             return Verified(raw, 0, n_chunks, True)
         a = bytearray(raw)
         b = self.raw_sectors(first, count, progress)
-        pending = {}  # byte offset of a chunk -> reads of it seen so far
+        b_failed = self.failed
+        # Byte offset of a chunk -> reads of it seen so far, each with the sectors it lacks.
+        pending = {}
         for c in range(0, count * SECTOR, chunk_bytes):
             if a[c : c + chunk_bytes] != b[c : c + chunk_bytes]:
-                pending[c] = [bytes(a[c : c + chunk_bytes]), bytes(b[c : c + chunk_bytes])]
+                sectors = range(first + c // SECTOR, first + c // SECTOR + CHUNK)
+                pending[c] = [
+                    (bytes(read[c : c + chunk_bytes]), failed.intersection(sectors))
+                    for read, failed in ((a, self.first_failed), (b, b_failed))
+                ]
         differing = len(pending)
         if differing:
             log(f'    {differing} of {n_chunks} chunk(s) differed between reads; re-reading them')
@@ -549,16 +562,16 @@ class Reader:
                     break
                 again = self.raw_sectors(first + c // SECTOR, min(CHUNK, count - c // SECTOR))
                 seen = pending[c]
-                if again in seen:
+                repeated = (again, self.failed) in seen
+                seen.append((again, self.failed))
+                if repeated and all(self.failed <= failed for _, failed in seen):
                     a[c : c + len(again)] = again
                     del pending[c]
-                else:
-                    seen.append(again)
             if pending:
                 log(f'    round {round_}: {len(pending)} chunk(s) not settled yet')
         gave_up = bool(pending) and self.out_of_time()
         for c, seen in pending.items():
-            best = max(seen, key=seen.count)  # max() keeps the first on a tie
+            best, _ = max(seen, key=lambda read: (-len(read[1]), seen.count(read)))  # the first on a tie
             a[c : c + len(best)] = best
         if differing:
             log(

@@ -391,6 +391,57 @@ class CachingDrive(FakeDrive):
         return b''.join(self.cache[s] for s in wanted)
 
 
+class MoodyDrive(FakeDrive):
+    """FakeDrive whose sector 30 fails in some reads of the track, given as a string: 'x' fails,
+    '.' reads. Its last mood lasts. Reads far away (cache flushes) don't count."""
+
+    def __init__(self, moods):
+        super().__init__(6000)
+        self.moods = list(moods)
+
+    def read_cd(self, lba, count):
+        if lba <= 30 < lba + count and self.moods[0] == 'x':
+            raise pr.ScsiError('read')
+        return super().read_cd(lba, count)
+
+
+@pytest.mark.usefixtures('sleeps')
+@pytest.mark.parametrize(
+    'moods, uncertain',
+    [
+        ('x.x.', 0),  # the two failed reads are equal (zeros), but the good read stands against them
+        ('x.x', 1),  # it never reads again: the one good read is kept, though not confirmed
+        ('.x', 1),
+        ('x..', 0),
+    ],
+)
+def test_the_zeros_of_a_failed_read_never_win_over_a_good_read(monkeypatch, logs, moods, uncertain):
+    drive = MoodyDrive(moods)
+    reader = pr.Reader(drive, TWO_TRACKS, 0, patience=0)
+    raw_sectors = reader.raw_sectors
+
+    def next_mood_after(*args):
+        data = raw_sectors(*args)
+        drive.moods[: len(drive.moods) > 1] = []
+        return data
+
+    monkeypatch.setattr(reader, 'raw_sectors', next_mood_after)
+    raw, window = reader.read_track(0)
+    v = reader.verify_track(0, raw, window, logs.append)
+    assert v.raw == FakeDrive(6000).read_cd(0, 3000)
+    assert v.uncertain == uncertain
+
+
+@pytest.mark.usefixtures('sleeps')
+def test_a_sector_that_never_reads_does_not_cost_every_round(clock, logs):
+    drive = DamagedDrive(6000, 40, 41, clock, noisy_reads=2, unreadable={30})
+    reader = pr.Reader(drive, TWO_TRACKS, 0, patience=0, clock=clock)
+    raw, window = reader.read_track(0)
+    v = reader.verify_track(0, raw, window, logs.append)
+    assert v.uncertain == 0
+    assert drive.flushes() < pr.REREAD_ROUNDS
+
+
 @pytest.mark.parametrize('track', [0, 1, 2])
 def test_a_misread_of_a_short_track_is_not_confirmed_by_the_drive_cache(track, logs):
     toc = pr.Toc([(1, 0), (2, 400), (3, 5600)], 6000)  # 5 s, 69 s, 5 s
