@@ -84,3 +84,47 @@ test('a rescan that removes the paused song, next to a missing one, does not sta
   assert.deepEqual(now(player), ['c', 'paused']);
   assert.equal(startedAgain(), false);
 });
+
+test('removing the last song while it plays ends the queue: it rewinds to the start and waits', async () => {
+  for (const how of ['removed', 'pruned']) {
+    const { player, gone, startedAgain } = await playing(['a', 'b', 'c'], 2);
+    if (how === 'removed') player.removeFromQueue(2);
+    else {
+      gone.add('c');
+      player.pruneQueue();
+    }
+    await settle();
+    assert.deepEqual([...now(player), player.queue.index, player.currentTime], ['a', 'paused', 0, 0], how);
+    assert.equal(startedAgain(), false, how);
+  }
+});
+
+test('removing the playing song goes on with the one after it', async () => {
+  const { player } = await playing(['a', 'b', 'c'], 1);
+  player.removeFromQueue(1);
+  await settle();
+  assert.deepEqual(now(player), ['c', 'playing']);
+
+  // A rescan removing the next song too skips over both.
+  const more = await playing(['a', 'b', 'c', 'd'], 1);
+  more.gone.add('b').add('c');
+  more.player.pruneQueue();
+  await settle();
+  assert.deepEqual(now(more.player), ['d', 'playing']);
+});
+
+test('with repeat all, the first song follows the last one when that is removed', async () => {
+  const { player } = await playing(['a', 'b', 'c'], 2);
+  player.cycleRepeat();
+  player.removeFromQueue(2);
+  await settle();
+  assert.deepEqual(now(player), ['a', 'playing']);
+});
+
+test('removing the only song leaves nothing to play', async () => {
+  const { player } = await playing(['a']);
+  player.cycleRepeat();
+  player.removeFromQueue(0);
+  await settle();
+  assert.deepEqual([...now(player), player.queue.index], [null, 'idle', -1]);
+});

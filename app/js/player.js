@@ -218,16 +218,11 @@ export class Player extends EventTarget {
   }
 
   removeFromQueue(index) {
+    const following = this.queue.following();
     const wasCurrent = this.queue.remove(index);
     this._dropPreload();
-    this._emit('queuechange');
-    if (!wasCurrent) return;
-    if (this.queue.current()) {
-      this._failures = 0;
-      this._loadCurrent({ autoplay: this._wantsToPlay });
-    } else {
-      this._stop();
-    }
+    if (wasCurrent) this._replaceCurrent(following);
+    else this._emit('queuechange');
   }
 
   moveInQueue(from, to) {
@@ -257,17 +252,30 @@ export class Player extends EventTarget {
   /** After a rescan: forget queue entries whose files are gone. */
   pruneQueue() {
     const before = this.queue.length;
+    const following = this.queue.following();
     const currentSurvived = this.queue.prune((id) => Boolean(this.getTrack(id)));
     if (this.queue.length === before) return;
     this._dropPreload();
+    if (currentSurvived) this._emit('queuechange');
+    else this._replaceCurrent(following);
+  }
+
+  /**
+   * The current entry has left the queue: the first of those that followed it
+   * and are still there takes its place, playing if it was. If none is, this
+   * is the end of the queue: rewind to its start and wait, as after its last song.
+   */
+  _replaceCurrent(following) {
+    const left = new Set(this.queue.items);
+    const next = following.find((entry) => left.has(entry));
+    this.queue.jump(next ? this.queue.items.indexOf(next) : 0);
     this._emit('queuechange');
-    if (currentSurvived) return;
-    if (this.queue.current()) {
-      this._failures = 0;
-      this._loadCurrent({ autoplay: this._wantsToPlay });
-    } else {
+    if (!next) {
       this._stop();
+      return;
     }
+    this._failures = 0;
+    this._loadCurrent({ autoplay: this._wantsToPlay });
   }
 
   // ---------------------------------------------------------- persistence

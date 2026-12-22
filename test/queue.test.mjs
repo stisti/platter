@@ -149,6 +149,17 @@ test('the same track can be queued twice and the copies stay distinct', () => {
   assert.equal(q.index, 1, 'still on the second copy');
 });
 
+test('following: what comes after the current entry, wrapping around only with repeat all', () => {
+  const q = new PlayQueue();
+  assert.deepEqual(q.following(), []);
+  q.set(['a', 'b', 'c'], 1);
+  assert.deepEqual(q.following().map((e) => e.id), ['c']);
+  q.repeat = 'one';
+  assert.deepEqual(q.following().map((e) => e.id), ['c']);
+  q.repeat = 'all';
+  assert.deepEqual(q.following().map((e) => e.id), ['c', 'a']);
+});
+
 test('move reorders and follows the current track', () => {
   const q = new PlayQueue();
   q.set(['a', 'b', 'c', 'd'], 1);
