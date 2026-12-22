@@ -1767,3 +1767,45 @@ test('keyboard shortcuts work after clicking a slider or the equalizer switch, b
     assert.deepEqual([await muted(), (await playerState(page)).state], [true, 'paused']);
   });
 });
+
+test("smart playlists: deleting one while its query is being edited gives the Query page its own SQL back", { skip }, async () => {
+  await withApp(async (app) => {
+    const { page } = app;
+    const own = 'SELECT title FROM albums -- my own';
+    const [a, b] = await page.evaluate(async () => {
+      const { playlists } = window.platter;
+      const made = [];
+      for (const name of ['A', 'B']) made.push((await playlists.createSmart(name, `SELECT path FROM tracks -- ${name}`)).playlist.id);
+      return made;
+    });
+    const editor = page.getByRole('textbox', { name: 'SQL query' });
+    await page.goto(`${app.url}#/query`);
+    await editor.fill(own);
+
+    await page.goto(`${app.url}#/playlist/${a}`);
+    await page.locator('.hero').getByRole('button', { name: 'Edit query' }).click();
+    await page.waitForSelector('.query-editing');
+    assert.equal(await editor.inputValue(), 'SELECT path FROM tracks -- A');
+    // Deleting another playlist does not end the editing.
+    await page.evaluate(async () => {
+      const { playlists } = window.platter;
+      await playlists.remove((await playlists.create('Other')).id);
+    });
+    await expectCount(page, '.query-editing', 1);
+
+    await page.goto(`${app.url}#/playlist/${a}`);
+    await page.locator('.hero').getByRole('button', { name: 'More options' }).click();
+    await page.locator('.menu-item', { hasText: 'Delete playlist' }).click();
+    await page.locator('dialog').getByRole('button', { name: 'Delete' }).click();
+    await page.waitForFunction(() => location.hash === '#/playlists');
+    await page.goto(`${app.url}#/query`);
+    await eventually(() => editor.inputValue(), (text) => assert.equal(text, own));
+
+    // And editing the next one still comes back to it.
+    await page.goto(`${app.url}#/playlist/${b}`);
+    await page.locator('.hero').getByRole('button', { name: 'Edit query' }).click();
+    await page.getByRole('button', { name: 'Stop editing the playlist' }).click();
+    await expectCount(page, '.query-editing', 0);
+    assert.equal(await editor.inputValue(), own);
+  });
+});

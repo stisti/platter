@@ -924,6 +924,12 @@ async function start() {
   app.playlists.addEventListener('change', () => {
     refreshPlaylistLinks();
     const { name } = parseRoute();
+    // The smart playlist being edited in the Query page was deleted: nothing is left to edit.
+    const { queryPlaylist } = app.prefs;
+    if (queryPlaylist && !app.playlists.get(queryPlaylist)) {
+      app.endSmartEdit();
+      if (name === 'query') render({ keepScroll: true });
+    }
     if (name === 'playlist' || name === 'playlists') render({ keepScroll: true });
   });
   app.covers.addEventListener('change', () => refreshCovers(app));
